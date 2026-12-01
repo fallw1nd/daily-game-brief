@@ -41,6 +41,16 @@ describe("Nintendo platform suffixes", () => {
       documentTitle: "Nintendo Switch Sports Resort – Nintendo Switch 2 Exclusive - Nintendo Official Site",
     }, "https://www.nintendo.com/us/store/products/nintendo-switch-sports-resort-switch-2/").status).toBe("match");
   });
+  it("recognizes Nintendo UK's document title chrome without hiding wrong editions or conflicting metadata", () => {
+    const base = "https://www.nintendo.com/en-gb/Games/Nintendo-Switch-2-games/THE-ASCENT-ULTIMATE-EDITION-3194265.html";
+    const edition = { title: { title_en: "THE ASCENT ULTIMATE EDITION" } };
+    const metadata = { documentTitle: "THE ASCENT ULTIMATE EDITION | Nintendo Switch 2 games | Games | Nintendo UK",
+      openGraphTitle: "THE ASCENT ULTIMATE EDITION", twitterTitle: "THE ASCENT ULTIMATE EDITION" };
+    expect(identifyProductTitle(edition, metadata, base).status).toBe("match");
+    expect(identifyProductTitle({ title: { title_en: "The Ascent" } }, metadata, base).status).toBe("mismatch");
+    expect(identifyProductTitle(edition, { ...metadata, openGraphTitle: "THE ASCENT DELUXE EDITION" }, base).status).toBe("unknown");
+    expect(identifyProductTitle(edition, metadata, "https://example.com/store").status).toBe("unknown");
+  });
   it("does not erase edition differences or normalize a different host", () => {
     const metadata = {documentTitle:"Tales of Eternia Remastered Deluxe Edition for Nintendo Switch 2 - Nintendo Official Site"};
     expect(identifyProductTitle(record, metadata, "https://www.nintendo.com/us/store/products/game/").status).toBe("mismatch");

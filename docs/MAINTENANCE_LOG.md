@@ -1010,3 +1010,8 @@ The Nov 11 calendar inherited separate PS5 and Xbox records for Where Winds Meet
 ## 2026-11-12 — Creator biography mistaken for a new game's identity
 
 MEGALITH's AUTOMATON headline began with its creator's older Milk title, so first-quoted-title extraction assigned the old game's topic key and image seed. Explicit Japanese creator/new-work announcement constructions now select the announced game. Manual same-edition identity repair also supports this narrowly corroborated new-game case: an affirmative separate sentence in already-opened packet evidence, original acknowledged packet SHA, exact old key/entry/event/time/source bindings, unchanged shared facts and trusted publication authorization remain required. No added discovery, model calls, schedule or data-window changes. Existing images remain untouched by identity repair; their source must be reviewed separately.
+
+## 2026-12-01 — Prevent recycled announcements and restore Nintendo UK cover matching
+
+- Issue 113 reprinted the same Silksong date announced in issue 110 and stated a litigant's amount without clear attribution. The Daily editing contract now compares likely relays against three preceding editions and requires equivalent attribution in both languages.
+- Three Nintendo UK covers in the same issue were missing. Official product metadata is compared after removing only the Nintendo UK storefront suffix; exact edition names and conflicting metadata remain protected. Two exact product URLs were added to the media catalog and A.O.T. 3 is recorded as an official alias without changing the selected Chinese name. Covers still publish through the trusted media writer.

@@ -37,7 +37,7 @@ function stripStoreSuffix(value, host = "") {
   // Nintendo appends platform chrome to product metadata, not to the game name.
   // Keep edition/sequel text intact and scope this normalization to its store.
   return host === "nintendo.com" || host.endsWith(".nintendo.com")
-    ? title.replace(/(?:\s+for\s+Nintendo\s+Switch[™®]?(?:\s+2)?|\s*[–—-]\s*Nintendo\s+Switch[™®]?(?:\s+2)?\s+Exclusive)\s*$/i, "").trim()
+    ? title.replace(/\s*\|\s*Nintendo Switch(?: 2)? games\s*\|\s*Games\s*\|\s*Nintendo UK\s*$/i, "").replace(/(?:\s+for\s+Nintendo\s+Switch[™®]?(?:\s+2)?|\s*[–—-]\s*Nintendo\s+Switch[™®]?(?:\s+2)?\s+Exclusive)\s*$/i, "").trim()
     : title;
 }
 
