@@ -405,6 +405,39 @@ const youtubeImageCandidates = (videoId) => [
   `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`,
 ];
 
+function isXboxWireArticle(input) {
+  try {
+    const url = new URL(input);
+    return url.protocol === "https:" && url.hostname === "news.xbox.com" &&
+      /^\/[^/]+\/\d{4}\/\d{2}\/\d{2}\/[^/]+\/?$/.test(url.pathname);
+  } catch { return false; }
+}
+
+function isSteamAppPage(input) {
+  try {
+    const url = new URL(input);
+    return url.protocol === "https:" && url.hostname === "store.steampowered.com" &&
+      /^\/app\/\d+(?:\/|$)/.test(url.pathname);
+  } catch { return false; }
+}
+
+function xboxWireEditorialHero(pageUrl, html) {
+  if (!isXboxWireArticle(pageUrl)) return null;
+  const heroes = [];
+  for (const tag of html.match(/<img\b[^>]*>/gi) || []) {
+    const attrs = tagAttributes(tag);
+    const classes = (attrs.class || "").split(/\s+/);
+    if (!classes.includes("attachment-xwr-hero") || !classes.includes("wp-post-image") ||
+        !attrs.src || !attrs.alt?.trim()) continue;
+    let image;
+    try { image = new URL(attrs.src, pageUrl); } catch { continue; }
+    if (image.protocol !== "https:" || image.hostname !== "xboxwire.thesourcemediaassets.com" ||
+        !/^\/sites\/\d+\/\d{4}\/\d{2}\/[^/]+\.(?:jpe?g|png|webp)$/i.test(image.pathname)) continue;
+    heroes.push({ imageUrl: image.href, alt: attrs.alt.trim() });
+  }
+  return heroes.length === 1 ? heroes[0] : null;
+}
+
 async function discoverFromSource(source, record, { fetchPage = fetchLimited, kind = "editorial" } = {}) {
   if (source.imageUrl) {
     if (kind === "cover") throw new Error("cover image URL has no opened product page to confirm game identity");
@@ -436,7 +469,12 @@ async function discoverFromSource(source, record, { fetchPage = fetchLimited, ki
       break;
     }
   }
-  const { meta } = result;
+  let { meta } = result;
+  if (!meta.imageUrl && kind === "editorial" && source.kind === "primary" && !source.webSearch) {
+    // The article's own WordPress hero may be key art containing a title logo.
+    const hero = xboxWireEditorialHero(result.url, result.bytes.toString("utf8"));
+    if (hero) meta = { ...meta, ...hero };
+  }
   if (!meta.imageUrl) throw new Error("no usable social image metadata");
   if (kind === "cover") {
     const identity = identifyProductTitle(titleIdentityRecord(record), meta.productTitleMetadata, result.url);
@@ -444,6 +482,13 @@ async function discoverFromSource(source, record, { fetchPage = fetchLimited, ki
       throw new Error(identity.status === "mismatch"
         ? `opened product title does not match this game: ${identity.pageTitle}`
         : "opened page has no definitive product title for this game");
+    }
+  }
+  if (kind === "editorial" && source.webSearch &&
+      (isSteamAppPage(source.url) || isSteamAppPage(result.url))) {
+    const identity = identifyProductTitle(titleIdentityRecord(record), meta.productTitleMetadata, result.url);
+    if (!isSteamAppPage(result.url) || identity.status !== "match") {
+      throw new Error("searched Steam product did not confirm the exact game title");
     }
   }
   if (source.webSearch && !pageMatchesRecord(record, source, meta, result.url)) {
@@ -696,18 +741,36 @@ async function processEdition(manifestItem, options) {
     const altRepairs = repairLegacyGeneratedAlts(edition.id, entry, options);
     results.push(...altRepairs);
     if (altRepairs.some(result => result.status === "applied")) changed = true;
-    if (entry.images?.some((asset) => asset.kind === "editorial" && !asset.placeholder)) return;
     const sources = [...(entry.sources || [])]
       .filter((source) => source.url?.startsWith("https://"))
       .sort((a, b) => sourceRank(a) - sourceRank(b));
-    const result = await resolveWithWebFallback(edition, entry, "editorial", sources, options);
+    const editorial = (entry.images || []).filter(asset => asset.kind === "editorial" && !asset.placeholder);
+    let replacementSources = null;
+    if (editorial.length) {
+      const current = editorial[0];
+      const originals = sources.filter(source => source.kind === "primary" && isXboxWireArticle(source.url));
+      if (editorial.length !== 1 || entry.images.length !== 1 || !originals.length ||
+          !isSteamAppPage(current.sourceUrl) ||
+          current.url !== mediaPath(edition, entry, "editorial").relative) return;
+      // Leave existing art untouched unless its opened Steam product is a known
+      // mismatch and a verified original-source replacement is available.
+      try {
+        const opened = await openSourcePage({ url: current.sourceUrl }, options.fetchPage);
+        const identity = identifyProductTitle(titleIdentityRecord(entry), opened.meta.productTitleMetadata, opened.url);
+        if (!isSteamAppPage(opened.url) || identity.status !== "mismatch") return;
+      } catch { return; }
+      replacementSources = originals;
+    }
+    const result = replacementSources
+      ? await resolveRecord(edition, entry, "editorial", replacementSources, options.apply, options)
+      : await resolveWithWebFallback(edition, entry, "editorial", sources, options);
     results.push(result);
     if (result.status === "applied") {
       entry.images = [result.asset];
       entry.image_status = "verified";
       delete entry.imageNote;
       changed = true;
-    } else if (options.apply && setUnavailableMedia(entry, "editorial", result)) {
+    } else if (!replacementSources && options.apply && setUnavailableMedia(entry, "editorial", result)) {
       changed = true;
     }
   });
