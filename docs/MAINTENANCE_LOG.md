@@ -1,5 +1,10 @@
 # Maintenance Issue Log
 
+## MNT-20261202-01 — Issue 114 Pages artifact lookup recurrence
+
+- Issue 114's deployment `46802639618` passed the complete check, build, and artifact upload on `844b0e2a`. Pages found zero artifacts when it looked immediately after artifact `15569036901` finalized. The artifact API subsequently listed the unexpired upload. Both public language archives already served issue 114, but not the bytes from this commit; the updated lead JPEG returned 404.
+- A single failed-job retry rebuilt and uploaded `15570158302`, then Pages rejected the two same-name artifacts. A fresh Pages execution is needed, as in MNT-20261111-01. This documentation-only follow-up triggers that existing deployment path without altering the edition, workflow, permissions, or schedule. The timing suggests delayed artifact visibility; it does not prove the GitHub-side cause.
+
 ## MNT-20261111-01 — Pages artifact lookup and same-run retry conflict
 
 - UI PR #268 passed the full local check (137 test files / 1,180 tests, data/English validation and production build) and both Verify workflows. Deployment run `42978413076`, attempt 1, built and uploaded the `github-pages` artifact successfully, but the immediately following Pages deployment found zero artifacts. The subsequent artifact API lookup showed an unexpired upload. This is deployment evidence, not a content-validation or UI failure.
