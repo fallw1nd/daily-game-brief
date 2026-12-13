@@ -45,6 +45,7 @@ export function ReadingArchive({
   const t = (zh: string, en: string) => english ? en : zh;
   const input = useRef<HTMLInputElement>(null);
   const nextRow = useRef<number | null>(null);
+  const enterTarget = useRef<EventTarget | null>(null);
   const filters = readArchiveFilters(search);
   const { query, month, editionLimit, resultLimit } = filters;
   const term = query.trim();
@@ -70,17 +71,20 @@ export function ReadingArchive({
   }
 
   function savePosition(event: MouseEvent<HTMLAnchorElement>) {
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const row = event.currentTarget;
-    const readingSearch = { search, href: row.href, top: row.getBoundingClientRect().top, keyboard: event.detail === 0 };
+    // Firefox can report a click count of 1 for Enter on a link after a pointer action.
+    const keyboard = event.detail === 0 || enterTarget.current === row;
+    enterTarget.current = null;
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const readingSearch = { search, href: row.href, top: row.getBoundingClientRect().top, keyboard };
     window.history.replaceState({ ...window.history.state, readingSearch }, "");
   }
 
   // Restore the clicked row relative to the viewport, even if the calendar above has changed height.
+  const listReady = term ? Boolean(searchIndex) : manifestState === "ready";
   useEffect(() => {
     const saved = window.history.state?.readingSearch;
-    if (saved?.search !== search || !Number.isFinite(saved.top) || ref.current?.closest("[hidden]")) return;
-    if (term ? !searchIndex : manifestState !== "ready") return;
+    if (!listReady || saved?.search !== search || !Number.isFinite(saved.top) || ref.current?.closest("[hidden]")) return;
     const row = Array.from(ref.current?.querySelectorAll("a") ?? []).find(link => link.href === saved.href);
     if (!row) return;
     let second = 0;
@@ -91,7 +95,7 @@ export function ReadingArchive({
       });
     });
     return () => { cancelAnimationFrame(first); cancelAnimationFrame(second); };
-  }, [manifestState, ref, search, searchIndex, term]);
+  }, [listReady, ref, search]);
 
   function showMore(event: MouseEvent<HTMLButtonElement>) {
     const limit = term ? resultLimit : editionLimit;
@@ -106,7 +110,9 @@ export function ReadingArchive({
     nextRow.current = null;
   }, [editionLimit, resultLimit, ref]);
 
-  return <section ref={ref} id="archive" tabIndex={-1} className="r-archive" aria-labelledby="r-archive-title">
+  return <section ref={ref} id="archive" tabIndex={-1} className="r-archive" aria-labelledby="r-archive-title"
+    onKeyDown={event => { enterTarget.current = event.key === "Enter" ? event.target : null; }}
+    onPointerDown={() => { enterTarget.current = null; }}>
     <header className="r-archive-heading">
       <div>
         <h2 id="r-archive-title">{t("往期简报", "Past editions")}</h2>
@@ -133,6 +139,11 @@ export function ReadingArchive({
       <input ref={input} type="search" value={query}
         aria-label={t("搜索游戏、平台或事件", "Search games, platforms or events")}
         placeholder={t("搜索游戏、平台或事件", "Search past stories")}
+        onKeyDown={event => {
+          if (event.key !== "Escape" || event.nativeEvent.isComposing || !query) return;
+          event.preventDefault();
+          clearSearch();
+        }}
         onFocus={requestSearch} onChange={event => { requestSearch(); update({ query: event.target.value, resultLimit: pageSize }); }} />
       {query && <button type="button" aria-label={t("清除搜索", "Clear search")} onClick={clearSearch}><X /></button>}
     </div>
@@ -183,7 +194,7 @@ export function ReadingArchive({
       </p>}
       {issues.length > editionLimit && <button className="r-button" onClick={showMore}>{t("浏览更多期次", "More editions")}<ArrowDown /></button>}
     </>}
-    {month && (term ? searchIndex && !results.length : !issues.length) && <button className="r-archive-action" onClick={() => {
+    {month && (term ? searchIndex && !results.length : manifestState === "ready" && !issues.length) && <button className="r-archive-action" onClick={() => {
       update({ month: "", editionLimit: initialEditions, resultLimit: pageSize });
       input.current?.focus();
     }}>{t("查看全部月份", "Show all months")}</button>}

@@ -108,6 +108,24 @@ describe("ReadingApp request recovery", () => {
     expect(button("重试归档目录")).toBeDefined();
   });
 
+  it.each([100, 500])("preserves a visible archive after late navigation loads, without moving readers still above it (top %i)", async top => {
+    window.history.replaceState(null, "", "/daily-game-brief/#archive");
+    const navigation = deferred<Response>();
+    const otherwise = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async (input, init) => String(input).endsWith("manifest.json") ? navigation.promise : otherwise(input, init));
+    let offset = top;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, this.id === "archive" ? offset : 0, 390, 844);
+    });
+    const scroll = vi.spyOn(window, "scrollBy").mockImplementation(() => { offset = top; });
+    await mount();
+    offset += 217;
+    await act(async () => navigation.resolve(json(manifest)));
+    expect(container.querySelector(".r-pager")).not.toBeNull();
+    if (top === 100) expect(scroll).toHaveBeenCalledWith({ top: 217, behavior: "instant" });
+    else expect(scroll).not.toHaveBeenCalled();
+  });
+
   it("keeps recent archive recovery available after latest fails, then retries latest successfully", async () => {
     const otherwise = fetcher.getMockImplementation()!;
     let fail = true;

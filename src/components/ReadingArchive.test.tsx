@@ -86,6 +86,27 @@ describe("edition and story lookup", () => {
     expect(window.location.search).toBe("?month=2026-08&editions=18");
   });
 
+  it("records keyboard focus even for nonzero link click counts, leaving modified clicks alone", async () => {
+    await render("?month=2026-08&editions=18");
+    const row = rows()[9];
+    row.focus();
+    const click = (ctrlKey: boolean) => {
+      // Prevent jsdom navigation after React has handled the link.
+      document.addEventListener("click", event => event.preventDefault(), { once: true });
+      row.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ctrlKey }));
+      row.dispatchEvent(new MouseEvent("click", { detail: 1, bubbles: true, cancelable: true, ctrlKey }));
+    };
+    click(true);
+    expect(window.history.state).toEqual({ other: true });
+    click(false);
+    expect(window.history.state).toMatchObject({
+      other: true, readingSearch: { search: window.location.search, href: row.href, keyboard: true },
+    });
+    document.addEventListener("click", event => event.preventDefault(), { once: true });
+    row.dispatchEvent(new MouseEvent("click", { detail: 1, bubbles: true, cancelable: true }));
+    expect(window.history.state.readingSearch.keyboard).toBe(false);
+  });
+
   it("treats punctuation literally and offers recovery from an empty month without broadening the filter", async () => {
     await render("?q=%5B.*%5D%2B&month=2099-02");
     expect(results()).toHaveLength(0);
@@ -96,6 +117,20 @@ describe("edition and story lookup", () => {
     await act(async () => button("查看全部月份").click());
     expect(rows()).toHaveLength(6);
     expect(window.location.search).toBe("");
+  });
+
+  it("clears a query on Escape without cancelling composition or changing the selected month", async () => {
+    await render("?month=2026-08&q=Steam&results=24");
+    const input = document.querySelector("input")!;
+    const escape = (isComposing: boolean) => input.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "Escape", bubbles: true, cancelable: true, isComposing,
+    }));
+    await act(async () => { escape(true); });
+    expect(input.value).toBe("Steam");
+    await act(async () => { escape(false); });
+    expect(input.value).toBe("");
+    expect(document.activeElement).toBe(input);
+    expect(window.location.search).toBe("?month=2026-08");
   });
 
   it("keeps an unavailable index separate from no matches and preserves the query for retry", async () => {

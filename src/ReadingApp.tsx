@@ -2,7 +2,7 @@ import { calendarCards } from "./lib/calendar-cards";
 import { useCalendarFocus } from "./lib/calendar-focus";
 import { CalendarFocusControl } from "./components/CalendarFocusControl";
 import { editionsNewestFirst } from "./lib/edition-order";
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { BookOpen, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, IconContext, ImageSquare, CaretDown, Check, MagnifyingGlass, Moon, NewspaperClipping, SlidersHorizontal, Sun, WarningCircle } from "@phosphor-icons/react";
 import { loadArchivedEdition, loadBriefManifest, loadEnglishLocaleIndex, loadEnglishOverlay, loadLatestEdition, loadSearchIndex } from "./data/briefLoader";
 import { loadEnglishSearchIndex } from "./data/englishLoader";
@@ -135,6 +135,7 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
   const [accent, setAccent] = useState<Accent>(storedAccent);
   const [searchRequested, setSearchRequested] = useState(() => Boolean(location.searchParams.get("q") || catchupOpen));
   const archiveRef = useRef<HTMLElement>(null);
+  const archiveOffset = useRef<number | null>(null);
   const settingsRef = useRef<HTMLDetailsElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const [activeArea, setActiveArea] = useState("content");
@@ -195,8 +196,10 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
       frame = 0;
       const remaining = document.documentElement.scrollHeight - window.innerHeight;
       page.style.setProperty("--r-progress", String(remaining > 0 ? Math.min(1, Math.max(0, window.scrollY / remaining)) : 0));
-      const area = ["archive", "upcoming"].find(id => (document.getElementById(id)?.getBoundingClientRect().top ?? Infinity) <= 160);
-      setActiveArea(area || "content");
+      const archiveTop = archiveRef.current?.getBoundingClientRect().top ?? Infinity;
+      const calendarTop = document.getElementById("upcoming")?.getBoundingClientRect().top ?? Infinity;
+      archiveOffset.current = archiveTop <= 160 ? archiveTop : null;
+      setActiveArea(archiveTop <= 160 ? "archive" : calendarTop <= 160 ? "upcoming" : "content");
     };
     const schedule = () => { if (!frame) frame = window.requestAnimationFrame(measure); };
     measure();
@@ -215,8 +218,18 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
     return () => {
       window.removeEventListener("scroll", schedule); window.removeEventListener("resize", schedule);
       window.cancelAnimationFrame(frame); observer?.disconnect(); resizeObserver?.disconnect();
+      archiveOffset.current = null;
     };
   }, [edition?.id]);
+
+  // A late manifest can replace the full calendar with a shorter selection and insert the pager.
+  // Keep the archive in place only while the reader is actually there.
+  useLayoutEffect(() => {
+    const archive = archiveRef.current;
+    if (!archive || archiveOffset.current === null || window.location.hash !== "#archive" || archive.closest("[hidden]")) return;
+    const shift = archive.getBoundingClientRect().top - archiveOffset.current;
+    if (Math.abs(shift) > 1) window.scrollBy({ top: shift, behavior: "instant" });
+  }, [manifestState, calendarState]);
 
   useEffect(() => {
     document.documentElement.lang = english ? "en" : "zh-CN";
@@ -270,7 +283,7 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
           // The locale index can lag behind latest.json. Keep the edition actually requested.
           setEnglishCatalogue({ canonicalId: canonical.id, index: locales });
           const availability = locales.editions.find((item) => item.editionId === canonical.id);
-          if (availability?.status !== "available") throw new Error(`English is currently unavailable for the ${canonical.date} edition.`);
+          if (availability?.status !== "available") throw new Error(`The ${canonical.date} edition is unavailable in English.`);
           const overlay = await loadEnglishOverlay(canonical.id, controller.signal);
           const validation = await validateEnglishOverlayForRender(canonical, overlay);
           if (validation.status !== "available") throw new Error(validation.message);
@@ -331,6 +344,8 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
   const position = archives.findIndex((item) => item.id === edition?.id);
   const previous = position >= 0 ? archives[position + 1] : undefined;
   const next = position > 0 ? archives[position - 1] : undefined;
+  const newerChinese = english && position === 0 && edition?.id !== manifest?.latest
+    ? manifest?.editions.find(item => item.id === manifest.latest) : undefined;
   const currentId = edition?.id || requestedId || englishCatalogue?.canonicalId;
   const switchHref = catchupOpen ? catchupLanguageHref(location.search, !english) : readingLanguageHref(location, currentId, !english);
   const alternative = englishIndex?.editions.find(item =>
@@ -351,7 +366,7 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
         toggleCatchup(false, id);
       }} aria-current={!catchupOpen && activeArea === id ? "location" : undefined}>{name}</a>)}</nav>}
       <div className="r-controls">
-        <a href={switchHref} lang={english ? "zh-CN" : "en"} aria-label={t("Switch to English", "切换到中文")}>{english ? "中文" : "EN"}</a>
+        <a href={switchHref} lang={english ? "zh-CN" : "en"} aria-label={t("EN · Switch to English", "切换到中文")}>{english ? "中文" : "EN"}</a>
         <button onClick={() => setTheme(theme === "light" ? "dark" : "light")} aria-label={theme === "light" ? t("切换夜间模式", "Use dark theme") : t("切换日间模式", "Use light theme")} title={t("切换明暗主题", "Toggle theme")}>{theme === "light" ? <Moon aria-hidden="true" /> : <Sun aria-hidden="true" />}</button>
         <details ref={settingsRef} className="r-settings" onBlur={(event) => { if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}><summary aria-label={t("阅读设置", "Reading settings")} title={t("阅读设置", "Reading settings")}><SlidersHorizontal aria-hidden="true" /></summary><fieldset><legend>{t("强调色", "Accent color")}</legend>{accents.map((value) => <label key={value} data-color={value}><input type="radio" name="reading-accent" checked={accent === value} onChange={() => setAccent(value)} /><span className="r-swatch" />{label(accentNames[value], english)}{accent === value && <Check aria-hidden="true" />}</label>)}</fieldset></details>
       </div>
@@ -445,7 +460,21 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
 
       {manifest && <nav className="r-pager" aria-label={t("期次导航", "Edition navigation")}>
         {previous ? <a href={readingHref(previous.id, undefined, english)}><small>{t("上一期", "Previous edition")} · {previous.date}</small><span><ArrowLeft />{previous.archiveTitle}</span></a> : <span className="r-pager-boundary">{t("已是最早一期", "First edition")}</span>}
-        {next ? <a href={readingHref(next.id, undefined, english)}><small>{t("下一期", "Next edition")} · {next.date}</small><span>{next.archiveTitle}<ArrowRight aria-hidden="true" /></span></a> : <span className="r-pager-boundary">{t("已是最新一期", "Latest edition")}<small>{t("下期计划：", "Next scheduled: ")}{edition.nextEditionAt}</small></span>}
+        {next ? (
+          <a href={readingHref(next.id, undefined, english)}>
+            <small>{t("下一期", "Next edition")} · {next.date}</small>
+            <span>{next.archiveTitle}<ArrowRight /></span>
+          </a>
+        ) : newerChinese ? (
+          <a href={readingHref(newerChinese.id)}>
+            <small>Latest available in English · {edition.date}</small>
+            <span>Read the latest in Chinese · {newerChinese.date}<ArrowRight /></span>
+          </a>
+        ) : (
+          <span className="r-pager-boundary">{t("已是最新一期", "Latest edition")}
+            <small>{t("下期计划：", "Next scheduled: ")}{edition.nextEditionAt}</small>
+          </span>
+        )}
       </nav>}
 
       <ReadingArchive ref={archiveRef} english={english} editionId={edition.id} editions={archives}
