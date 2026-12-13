@@ -159,6 +159,22 @@ describe("reading sample", () => {
     for (const entry of edition.entries) expect(document.querySelectorAll(`article[id="${entry.id}"]`)).toHaveLength(1);
   });
 
+  it.each([false, true])("links the visible section counts to focusable departments below the lead (English=%s)", english => {
+    render(edition, english);
+    const shortcuts = document.querySelector(".r-section-nav")!;
+    const links = shortcuts.querySelectorAll("a");
+    expect(document.querySelector(".r-lead")?.nextElementSibling).toBe(shortcuts);
+    expect(links.length).toBe(document.querySelectorAll(".r-department").length);
+    for (const link of links) {
+      const section = document.getElementById(link.hash.slice(1))!;
+      expect(section.getAttribute("tabindex")).toBe("-1");
+      expect(section.querySelectorAll("article").length).toBeGreaterThan(0);
+      expect(link.querySelector("span")?.textContent).toBe(String(section.querySelectorAll("article").length));
+    }
+    expect(document.querySelector<HTMLDetailsElement>(".r-edition-directory")?.open).toBe(false);
+    expect(document.querySelectorAll(".r-edition-directory li")).toHaveLength(edition.entries.length);
+  });
+
   it("preserves both dates for Daily, legacy and cross-month windows", () => {
     expect(readingWindow(edition)).toBe("2026-09-06 10:10 → 2026-09-07 10:10 (Asia/Shanghai)");
     const old = legacy as BriefEdition;
@@ -618,6 +634,7 @@ it.each(["content", "upcoming", "archive", "top"])("does not let stale archive-s
 });
 
 it("labels the skip link for the current view and targets a focusable section", async () => {
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   window.history.replaceState(null, "", "/daily-game-brief/?catchup=1");
   const container = document.createElement("div");
   document.body.append(container);

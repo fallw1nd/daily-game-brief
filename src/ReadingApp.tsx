@@ -386,16 +386,44 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
         </article> : <><h1 id="r-edition-title">{edition.archiveTitle || t("游戏日报", "Daily Game Brief")}</h1><p>{t("本期暂无新闻条目。", "There are no stories in this edition.")}</p></>}
       </section>
 
-      {(sections.length > 0 || Boolean(edition.showcases?.length)) && <nav className="r-section-nav" aria-label={t("本期栏目", "Edition sections")}>{sections.map((section) => <a key={section.key} href={`#${section.key === "focus" ? "focus-news" : section.key}`}>{label(sectionNames[section.key], english)}</a>)}{edition.showcases?.map(showcase => <a key={showcase.id} href={`#${showcase.id}`}>{english ? showcase.titleEn : showcase.title}</a>)}</nav>}
+      {(sections.length > 0 || Boolean(edition.showcases?.length)) && (
+        <nav className="r-section-nav" aria-label={t("本期栏目", "Edition sections")}>
+          {sections.map(({ key, entries }) => (
+            <a key={key} href={`#${key === "focus" ? "focus-news" : key}`}>
+              {label(sectionNames[key], english)}<span>{entries.length}</span>
+            </a>
+          ))}
+          {edition.showcases?.map(showcase => (
+            <a key={showcase.id} href={`#${showcase.id}`}>{english ? showcase.titleEn : showcase.title}</a>
+          ))}
+        </nav>
+      )}
       {otherStories.length > 0 && <div className="r-news-layout"><div className="r-news-flow">
-        {sections.map((section) => <section className="r-department" id={section.key === "focus" ? "focus-news" : section.key} key={section.key} aria-labelledby={`r-section-${section.key}`}>
+        {sections.map((section) => <section className="r-department" id={section.key === "focus" ? "focus-news" : section.key} tabIndex={-1} key={section.key} aria-labelledby={`r-section-${section.key}`}>
           <header><h2 id={`r-section-${section.key}`}>{label(sectionNames[section.key], english)}</h2><span>{section.entries.length.toString().padStart(2, "0")}</span></header>
           {section.key === "observations" && <p className="r-department-note">{t("补遗与跨窗口观察，不计入本轮新增。", "Supplements and cross-window observations, separate from new reports.")}</p>}
           {section.entries.map((entry) => <Story key={entry.id} entry={entry} english={english} editionId={edition.id} />)}
         </section>)}
-      </div><aside className="r-overview"><div className="r-overview-sticky"><h2>{t("精选速览", "Selected stories")}</h2><p>{t(`本期 ${edition.entries.length} 条 · 以下精选 ${Math.min(5, otherStories.length)} 条`, `${edition.entries.length} stories · ${Math.min(5, otherStories.length)} selected`)}</p><ol>{otherStories.slice(0, 5).map((entry) => <li key={entry.id}><a href={`#${entry.id}`}><small>{label(sectionNames[entry.section], english)}</small><span>{entry.headline}</span><ArrowDown aria-hidden="true" /></a></li>)}</ol><a className="r-overview-archive" href="#archive"><MagnifyingGlass aria-hidden="true" />{t("查找往期新闻", "Search past stories")}</a></div></aside></div>}
+      </div>
+        <aside className="r-overview">
+          <div className="r-overview-sticky">
+            <h2>{t("精选速览", "Selected stories")}</h2>
+            <p>{t(`本期 ${edition.entries.length} 条 · 以下精选 ${Math.min(5, otherStories.length)} 条`, `${edition.entries.length} stories · ${Math.min(5, otherStories.length)} selected`)}</p>
+            <ol>{otherStories.slice(0, 5).map((entry, index) => (
+              <li key={entry.id}>
+                <a href={`#${entry.id}`}>
+                  <span className="r-overview-index" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
+                  <small>{label(sectionNames[entry.section], english)}</small>
+                  <span>{entry.headline}</span>
+                </a>
+              </li>
+            ))}</ol>
+            <a className="r-overview-archive" href="#archive"><MagnifyingGlass aria-hidden="true" />{t("查找往期新闻", "Search past stories")}</a>
+          </div>
+        </aside>
+      </div>}
 
-      {edition.showcases?.map(showcase => <section className="r-department r-showcase" id={showcase.id} key={showcase.id} aria-labelledby={`heading-${showcase.id}`}>
+      {edition.showcases?.map(showcase => <section className="r-department r-showcase" id={showcase.id} tabIndex={-1} key={showcase.id} aria-labelledby={`heading-${showcase.id}`}>
         <header><h2 id={`heading-${showcase.id}`}>{english ? showcase.titleEn : showcase.title}</h2><span>{showcase.covered}</span></header>
         <p className="r-department-note">{showcase.status === "complete" ? t("本场实质公告已全部收录；重复展示已合并。", "All substantive announcements covered; repeated presentations merged.") : t("本场内容尚在补齐，地区版本与未核验公告仍在核对。", "Coverage is still being completed, including regional broadcasts and unverified announcements.")}</p>
         {showcase.entryIds.map(id => edition.entries.find(entry => entry.id === id)).filter((entry): entry is BriefEntry => Boolean(entry)).map(entry => entry.showcaseBrief && entry.id !== lead?.id && edition.showcases?.find(group => group.entryIds.includes(entry.id))?.id === showcase.id ? <Story key={entry.id} entry={entry} english={english} editionId={edition.id} /> : <p className="r-showcase-link" key={entry.id}><a href={`#${entry.id}`}>{entry.headline}<ArrowUpRight aria-hidden="true" /></a></p>)}
