@@ -12,8 +12,8 @@ import { validateEnglishOverlayForRender } from "./lib/locale";
 import { loadReadingCalendar, type ReadingCalendar } from "./lib/reading-calendar";
 import { calendarTitle } from "./lib/calendar-title";
 import { calendarReleaseType } from "./lib/calendar-release-type";
-import { readingHref, readingLead, readingStatus, readingWindow } from "./lib/reading";
-import type { BriefEdition, BriefEntry, BriefManifest, BriefSearchIndex, ImageAsset, SectionKey } from "./types";
+import { readingHref, readingLanguageHref, readingLead, readingStatus, readingWindow } from "./lib/reading";
+import type { BriefEdition, BriefEntry, BriefManifest, BriefSearchIndex, EnglishLocaleIndex, ImageAsset, SectionKey } from "./types";
 import "./reading.css";
 import { catchupExitHref, catchupLanguageHref, catchupTopicHref } from "./lib/catchup-location";
 import { topicKey } from "./lib/catchup";
@@ -108,9 +108,10 @@ export interface ReadingProps {
 }
 
 export default function ReadingApp({ english = false, initialEdition, initialManifest, initialSearchIndex }: ReadingProps) {
-  const [readerSearch, setReaderSearch] = useState(() => window.location.search);
-  const [catchupOpen, setCatchupOpen] = useState(() => new URLSearchParams(window.location.search).get("catchup") === "1");
-  const [requestedId, setRequestedId] = useState(() => new URLSearchParams(window.location.search).get("edition"));
+  const [location, setLocation] = useState(() => new URL(window.location.href));
+  const syncLocation = () => setLocation(new URL(window.location.href));
+  const catchupOpen = location.searchParams.get("catchup") === "1";
+  const requestedId = location.searchParams.get("edition");
   const [loadedEdition, setLoadedEdition] = useState<{ value: BriefEdition; requestedId: string | null; english: boolean }>();
   // A changed URL/language must never render the preceding request's content.
   const edition = initialEdition ?? (loadedEdition?.requestedId === requestedId && loadedEdition.english === english ? loadedEdition.value : undefined);
@@ -118,7 +119,8 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
   const [manifestState, setManifestState] = useState<"loading" | "ready" | "error">(initialManifest ? "ready" : initialEdition ? "error" : "loading");
   const [manifestRetry, setManifestRetry] = useState(0);
   const [searchIndex, setSearchIndex] = useState(initialSearchIndex);
-  const [englishTitles, setEnglishTitles] = useState<Record<string, string>>({});
+  const [englishCatalogue, setEnglishCatalogue] = useState<{ canonicalId: string; index: EnglishLocaleIndex }>();
+  const englishIndex = englishCatalogue?.index;
   const [calendar, setCalendar] = useState<ReadingCalendar>();
   const [calendarState, setCalendarState] = useState<"loading" | "ready" | "error">("loading");
   const [calendarRetry, setCalendarRetry] = useState(0);
@@ -131,7 +133,7 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
   const [searchRetry, setSearchRetry] = useState(0);
   const [theme, setTheme] = useState<Theme>(storedTheme);
   const [accent, setAccent] = useState<Accent>(storedAccent);
-  const [searchRequested, setSearchRequested] = useState(() => Boolean(new URLSearchParams(window.location.search).get("q") || new URLSearchParams(window.location.search).get("catchup")));
+  const [searchRequested, setSearchRequested] = useState(() => Boolean(location.searchParams.get("q") || catchupOpen));
   const archiveRef = useRef<HTMLElement>(null);
   const settingsRef = useRef<HTMLDetailsElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
@@ -140,14 +142,13 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
   const t = (zh: string, en: string) => english ? en : zh;
 
   const toggleCatchup = (open: boolean, anchor = "top") => {
-    setCatchupOpen(open);
     if (open) setSearchRequested(true);
     const url = new URL(window.location.href);
     if (open) url.searchParams.set("catchup", "1"); else url.searchParams.delete("catchup");
     url.hash = open ? "catchup" : anchor;
     pendingCatchupNavigation.current = { open, anchor };
     window.history.pushState({ ...window.history.state, catchupPosition: null, readingSearch: null }, "", url);
-    setReaderSearch(url.search);
+    setLocation(url);
     if (open || anchor === "top") window.scrollTo({ top: 0 });
   };
   useEffect(() => {
@@ -166,15 +167,16 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
   useEffect(() => {
     const restore = () => {
       pendingCatchupNavigation.current = null;
-      const params = new URLSearchParams(window.location.search);
-      setReaderSearch(window.location.search);
-      setRequestedId(params.get("edition"));
-      setCatchupOpen(params.get("catchup") === "1");
-      if (params.get("catchup")) setSearchRequested(true);
-      if (params.get("q")) setSearchRequested(true);
+      const url = new URL(window.location.href);
+      setLocation(url);
+      if (url.searchParams.get("catchup") || url.searchParams.get("q")) setSearchRequested(true);
     };
     window.addEventListener("popstate", restore);
-    return () => window.removeEventListener("popstate", restore);
+    window.addEventListener("hashchange", restore);
+    return () => {
+      window.removeEventListener("popstate", restore);
+      window.removeEventListener("hashchange", restore);
+    };
   }, []);
   useEffect(() => {
     if (!edition || searchRequested || initialSearchIndex) return;
@@ -252,7 +254,7 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
     const controller = new AbortController();
     setLoadError("");
     setLoadedEdition(undefined);
-    setEnglishTitles({});
+    setEnglishCatalogue(undefined);
     void (async () => {
       try {
         let canonical: BriefEdition;
@@ -264,15 +266,17 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
         }
         if (english) {
           const locales = await loadEnglishLocaleIndex(controller.signal);
+          if (controller.signal.aborted) return;
+          // The locale index can lag behind latest.json. Keep the edition actually requested.
+          setEnglishCatalogue({ canonicalId: canonical.id, index: locales });
           const availability = locales.editions.find((item) => item.editionId === canonical.id);
-          if (availability?.status !== "available") throw new Error("The English edition is currently unavailable. You can read the Chinese edition instead.");
+          if (availability?.status !== "available") throw new Error(`English is currently unavailable for the ${canonical.date} edition.`);
           const overlay = await loadEnglishOverlay(canonical.id, controller.signal);
           const validation = await validateEnglishOverlayForRender(canonical, overlay);
           if (validation.status !== "available") throw new Error(validation.message);
           const projected = projectEnglishEdition(canonical, overlay);
           if (!projected) throw new Error("The English edition could not be displayed safely.");
           canonical = projected;
-          if (!controller.signal.aborted) setEnglishTitles(Object.fromEntries(locales.editions.flatMap((item) => item.status === "available" ? [[item.editionId, item.archiveTitle]] : [])));
         }
         if (!controller.signal.aborted) setLoadedEdition({ value: canonical, requestedId, english });
       } catch (error) {
@@ -311,7 +315,7 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
     let id = "";
     try { id = decodeURIComponent(window.location.hash.slice(1)); } catch { return; }
     if (!id || (id === "catchup" && window.history.state?.catchupPosition)) return;
-    const frame = requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: "start" }));
+    const frame = requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: "start", behavior: "instant" }));
     return () => cancelAnimationFrame(frame);
   }, [edition, english]);
 
@@ -320,23 +324,32 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
   const sections = sectionOrder.map((key) => ({ key, entries: otherStories.filter((entry) => entry.section === key && !(entry.showcaseBrief && edition?.showcases?.some(showcase => showcase.entryIds.includes(entry.id)))) })).filter((section) => section.entries.length > 0);
   const archives = useMemo(() => {
     const items = editionsNewestFirst(manifest?.editions ?? []);
-    return english ? items.filter(item => englishTitles[item.id]).map(item => ({ ...item, archiveTitle: englishTitles[item.id] })) : items;
-  }, [english, englishTitles, manifest]);
+    if (!english) return items;
+    const titles = new Map(englishIndex?.editions.flatMap(item => item.status === "available" ? [[item.editionId, item.archiveTitle] as const] : []));
+    return items.filter(item => titles.has(item.id)).map(item => ({ ...item, archiveTitle: titles.get(item.id) }));
+  }, [english, englishIndex, manifest]);
   const position = archives.findIndex((item) => item.id === edition?.id);
   const previous = position >= 0 ? archives[position + 1] : undefined;
   const next = position > 0 ? archives[position - 1] : undefined;
-  const currentId = edition?.id || requestedId || undefined;
-  const switchHref = catchupOpen ? catchupLanguageHref(readerSearch, !english) : readingHref(currentId, window.location.hash.slice(1) || undefined, !english);
+  const currentId = edition?.id || requestedId || englishCatalogue?.canonicalId;
+  const switchHref = catchupOpen ? catchupLanguageHref(location.search, !english) : readingLanguageHref(location, currentId, !english);
+  const alternative = englishIndex?.editions.find(item =>
+    item.editionId === englishIndex.latestAvailableEditionId && item.editionId !== currentId);
+  const fallbackLocation = new URL(location);
+  // A story in the requested issue does not necessarily exist in a different issue.
+  if (!["#archive", "#upcoming", "#catchup", "#content"].includes(location.hash)) fallbackLocation.hash = "";
 
   return <IconContext.Provider value={{ weight: "regular", size: 20, "aria-hidden": true, focusable: false }}><div ref={pageRef} className="reading-app" data-theme={theme} data-accent={accent}>
-    <a className="r-skip" href={catchupOpen ? "#catchup" : "#content"}>{catchupOpen ? t("跳到补课正文", "Skip to catch-up") : t("跳到新闻正文", "Skip to news")}</a>
+    <a className="r-skip" href={!edition ? "#top" : catchupOpen ? "#catchup" : "#content"}>
+      {!edition ? t("跳到简报状态", "Skip to edition status") : catchupOpen ? t("跳到补课正文", "Skip to catch-up") : t("跳到新闻正文", "Skip to news")}
+    </a>
     <header className="r-header"><div className="r-header-inner">
       <a className="r-brand" href={readingHref(undefined, undefined, english)}><NewspaperClipping aria-hidden="true" /><span>{t("游戏圈动态", "Daily Game Brief")}</span></a>
-      <nav aria-label={t("主导航", "Main navigation")}>{[["content", t("内容", "Content")], ["upcoming", t("日历", "Calendar")], ["archive", t("归档与搜索", "Archive & search")]].map(([id, name]) => <a key={id} href={catchupOpen ? catchupExitHref(readerSearch, id) : `#${id}`} onClick={event => {
+      {!loadError && <nav aria-label={t("主导航", "Main navigation")}>{[["content", t("内容", "Content")], ["upcoming", t("日历", "Calendar")], ["archive", t("归档与搜索", "Archive & search")]].map(([id, name]) => <a key={id} href={catchupOpen ? catchupExitHref(location.search, id) : `#${id}`} onClick={event => {
         if (!catchupOpen || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         toggleCatchup(false, id);
-      }} aria-current={activeArea === id ? "location" : undefined}>{name}</a>)}</nav>
+      }} aria-current={!catchupOpen && activeArea === id ? "location" : undefined}>{name}</a>)}</nav>}
       <div className="r-controls">
         <a href={switchHref} lang={english ? "zh-CN" : "en"} aria-label={t("Switch to English", "切换到中文")}>{english ? "中文" : "EN"}</a>
         <button onClick={() => setTheme(theme === "light" ? "dark" : "light")} aria-label={theme === "light" ? t("切换夜间模式", "Use dark theme") : t("切换日间模式", "Use light theme")} title={t("切换明暗主题", "Toggle theme")}>{theme === "light" ? <Moon aria-hidden="true" /> : <Sun aria-hidden="true" />}</button>
@@ -344,10 +357,25 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
       </div>
     </div><span className="r-reading-progress" aria-hidden="true" /></header>
 
-    {!edition ? <main className="r-loading r-container" aria-live="polite">
-      {loadError ? <><h1>{t("暂时无法打开这份简报", "This edition is unavailable")}</h1><p>{loadError}</p><div><button className="r-button" onClick={() => setRetry((value) => value + 1)}>{t("重试", "Try again")}</button><a href={english ? readingHref(currentId) : manifest?.editions[0] ? readingHref(editionsNewestFirst(manifest.editions)[0].id) : readingHref()}>{t(manifest?.editions.length ? "查看最近归档" : "返回最新一期", "Read in Chinese")}<ArrowRight aria-hidden="true" /></a></div></> : <EditionLoading english={english} />}
+    {!edition ? <main className="r-loading r-container" id="top" tabIndex={-1} aria-live="polite">
+      {loadError ? <div className="r-recovery">
+        <h1>{t("暂时无法打开这份简报", "This edition is unavailable")}</h1>
+        <p>{loadError}</p>
+        <div className="r-recovery-actions">
+          <button className="r-button" onClick={() => setRetry(value => value + 1)}>{t("重试", "Try again")}</button>
+          <a href={english ? switchHref : readingHref(archives[0]?.id)}>
+            {t(archives.length ? "查看最近归档" : "返回最新一期", "Read in Chinese")}<ArrowRight />
+          </a>
+        </div>
+        {english && alternative?.status === "available" && (
+          <a className="r-english-alternative" href={readingLanguageHref(fallbackLocation, alternative.editionId, true)}>
+            <span>Latest available English edition · <time>{alternative.editionId.slice(0, 10)}</time></span>
+            <strong>{alternative.archiveTitle}</strong><ArrowRight />
+          </a>
+        )}
+      </div> : <EditionLoading english={english} />}
     </main> : <main className="r-container" id="top">
-      {catchupOpen && <Catchup index={searchIndex} english={english} error={searchError} onRetry={() => setSearchRetry(value => value + 1)} onClose={() => toggleCatchup(false)} onLocationChange={setReaderSearch} />}
+      {catchupOpen && <Catchup index={searchIndex} english={english} error={searchError} onRetry={() => setSearchRetry(value => value + 1)} onClose={() => toggleCatchup(false)} onLocationChange={syncLocation} />}
       <div hidden={catchupOpen}>
       <div className="r-edition-bar">
       <div className="r-edition-line"><span><time>{edition.date.replaceAll("-", ".")}</time><span>NO.{String(edition.issueNumber).padStart(3, "0")}</span><span>{t("北京时间", "Beijing time")}</span></span></div>
@@ -423,7 +451,7 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
       <ReadingArchive ref={archiveRef} english={english} editionId={edition.id} editions={archives}
         manifestState={manifestState} retryManifest={initialEdition ? undefined : () => setManifestRetry(value => value + 1)}
         searchIndex={searchIndex} searchError={searchError} requestSearch={() => setSearchRequested(true)}
-        retrySearch={() => setSearchRetry(value => value + 1)} search={readerSearch} onLocationChange={setReaderSearch} />
+        retrySearch={() => setSearchRetry(value => value + 1)} search={location.search} onLocationChange={syncLocation} />
 
       <details className="r-edition-directory"><summary>{t(`本期 ${edition.entries.length} 条新闻 · 浏览目录`, `${edition.entries.length} stories · Browse contents`)}<CaretDown /></summary><nav aria-label={t("本期新闻目录", "Edition contents")}><ol>{edition.entries.map(entry => <li key={entry.id}><a href={`#${entry.id}`}>{entry.headline}</a></li>)}</ol></nav></details>
       <details className="r-edition-note" id="edition-note"><summary>{t("本期说明与检索记录", "Edition details & source report")}<CaretDown aria-hidden="true" /></summary><div><dl><div><dt>{t("信息窗口", "Evidence window")}</dt><dd>{readingWindow(edition)}</dd></div><div><dt>{t("计划发布", "Scheduled release")}</dt><dd>{edition.plannedAt}</dd></div><div><dt>{t("生成时间", "Generated")}</dt><dd>{edition.generatedAt}</dd></div></dl>{edition.sourceReport && <><h3>{t("已检查来源", "Sources checked")}</h3><p>{edition.sourceReport.checked.join(" / ")}</p><h3>{t("访问受限", "Limited access")}</h3><p>{edition.sourceReport.limited.join(" / ") || t("无", "None")}</p><p>{edition.sourceReport.note}</p></>}</div></details>

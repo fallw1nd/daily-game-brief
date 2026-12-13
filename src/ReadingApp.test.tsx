@@ -419,6 +419,25 @@ it("keeps a readable calendar item and a stable cover slot after cover load fail
 
 
 describe("reader navigation continuity", () => {
+  it("tracks the current section and encoded news fragment when changing language", async () => {
+    vi.spyOn(window, "requestAnimationFrame").mockReturnValue(0);
+    window.history.replaceState(null, "", "/daily-game-brief/?month=2026-09&q=Steam&results=24#archive");
+    const container = document.createElement("div"); document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(<ReadingApp initialEdition={edition} initialManifest={manifest} initialSearchIndex={search} />));
+    for (const hash of ["#upcoming", "#news", "#%E6%B8%B8%E6%88%8F"]) {
+      await act(async () => {
+        window.history.replaceState(null, "", hash);
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      });
+      const link = new URL(container.querySelector<HTMLAnchorElement>(".r-controls a")!.href);
+      expect(link.hash).toBe(hash);
+      expect(Object.fromEntries(link.searchParams)).toMatchObject({
+        edition: edition.id, lang: "en", month: "2026-09", q: "Steam", results: "24",
+      });
+    }
+  });
+
   it("restores shared search parameters and responds to browser history", async () => {
     vi.spyOn(window, "requestAnimationFrame").mockReturnValue(0); // Scroll restoration is covered by real-browser tests.
     window.history.replaceState(null, "", "/daily-game-brief/?q=历史游戏&results=24#archive");
