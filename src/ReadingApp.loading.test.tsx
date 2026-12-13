@@ -5,6 +5,7 @@ import ReadingApp from "./ReadingApp";
 import { JSON_REQUEST_TIMEOUT_MS } from "./data/fetchJson";
 import published from "../public/data/archive/2026/09/2026-09-07-daily.json";
 import previous from "../public/data/archive/2026/09/2026-09-06-daily.json";
+import previousEnglish from "../public/data/locales/en/archive/2026/09/2026-09-06-daily.json";
 import type { BriefEdition, BriefManifest } from "./types";
 
 const edition = published as BriefEdition;
@@ -200,8 +201,57 @@ describe("ReadingApp request recovery", () => {
     expect(container.querySelector("#top")).not.toBeNull();
   });
 
+  it.each(["?lang=en", "?view=reading&lang=en"])("opens the latest available English edition from %s when the canonical latest is untranslated", async search => {
+    window.history.replaceState(null, "", search);
+    // jsdom lacks SubtleCrypto. Compute the real SHA-256 for this archived translation.
+    const { hash } = await vi.importActual<{ hash(algorithm: string, data: Uint8Array, output: "buffer"): Uint8Array }>("node:crypto");
+    vi.stubGlobal("crypto", { subtle: { digest: async (algorithm: string, data: Uint8Array) => hash(algorithm, data, "buffer") } });
+    const otherwise = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("manifest.json")) return json({
+        ...manifest, editions: [{ ...oldEdition, path: `archive/2026/09/${oldEdition.id}.json` }, ...manifest.editions],
+      });
+      if (url.endsWith("locales/en/index.json")) return json({
+        schemaVersion: 1, locale: "en", latestCanonicalEditionId: edition.id, latestAvailableEditionId: oldEdition.id,
+        editions: [
+          { editionId: oldEdition.id, status: "available", archiveTitle: previousEnglish.archiveTitle },
+          { editionId: edition.id, status: "unavailable" },
+        ],
+      });
+      if (url.endsWith(`locales/en/archive/2026/09/${oldEdition.id}.json`)) return json(previousEnglish);
+      if (url.endsWith(`archive/2026/09/${oldEdition.id}.json`)) return json(oldEdition);
+      return otherwise(input, init);
+    });
+    await mount(true);
+    expect(container.querySelector(".r-lead h1")?.textContent).toBe(previousEnglish.archiveTitle);
+    expect(container.querySelector(".r-recovery")).toBeNull();
+    expect(container.querySelector(".r-brand")?.getAttribute("href")).toBe("/daily-game-brief/?view=reading&lang=en");
+    const chinese = new URL(container.querySelector<HTMLAnchorElement>(".r-controls a")!.href);
+    expect(chinese.searchParams.get("edition")).toBe(oldEdition.id);
+    expect(chinese.searchParams.has("lang")).toBe(false);
+    expect(container.querySelector(".r-pager")?.textContent).toContain(`Read the latest in Chinese · ${edition.date}`);
+    expect(callsTo("locales/en/index.json")).toHaveLength(1);
+    expect(callsTo("latest.json")).toHaveLength(0);
+    expect(callsTo(`${edition.id}.json`)).toHaveLength(0);
+  });
+
+  it("does not follow an English home pointer without an available index entry", async () => {
+    window.history.replaceState(null, "", "?lang=en");
+    const otherwise = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async (input, init) => String(input).endsWith("locales/en/index.json") ? json({
+      schemaVersion: 1, locale: "en", latestCanonicalEditionId: edition.id, latestAvailableEditionId: oldEdition.id,
+      editions: [{ editionId: oldEdition.id, status: "unavailable" }],
+    }) : otherwise(input, init));
+    await mount(true);
+    expect(container.querySelector(".r-recovery p")?.textContent).toContain("No English edition is currently available");
+    expect(container.querySelector(".r-english-alternative")).toBeNull();
+    expect(callsTo("latest.json")).toHaveLength(0);
+    expect(callsTo(`${oldEdition.id}.json`)).toHaveLength(0);
+  });
+
   it.each(["#archive", "#upcoming", "#story-of-the-day"])("offers an explicit older English issue without losing the requested issue or filters at %s", async hash => {
-    window.history.replaceState(null, "", `?lang=en&q=Steam&month=2026-08&results=24&editions=18${hash}`);
+    window.history.replaceState(null, "", `?lang=en&edition=${edition.id}&q=Steam&month=2026-08&results=24&editions=18${hash}`);
     const otherwise = fetcher.getMockImplementation()!;
     fetcher.mockImplementation(async (input, init) => String(input).endsWith("locales/en/index.json") ? json({
       schemaVersion: 1, locale: "en", latestCanonicalEditionId: oldEdition.id, latestAvailableEditionId: oldEdition.id,
@@ -210,7 +260,9 @@ describe("ReadingApp request recovery", () => {
     await mount(true);
     expect(container.querySelector(".r-lead")).toBeNull();
     expect(container.querySelector(".r-recovery p")?.textContent).toContain(edition.date);
-    expect(fetcher.mock.calls.some(([url]) => String(url).includes("/archive/"))).toBe(false);
+    expect(callsTo(`archive/2026/09/${edition.id}.json`)).toHaveLength(1);
+    expect(callsTo(`${oldEdition.id}.json`)).toHaveLength(0);
+    expect(callsTo("latest.json")).toHaveLength(0);
     const original = new URL(container.querySelector<HTMLAnchorElement>(".r-recovery-actions a")!.href);
     const alternative = new URL(container.querySelector<HTMLAnchorElement>(".r-english-alternative")!.href);
     expect(original.searchParams.get("edition")).toBe(edition.id);
@@ -218,6 +270,7 @@ describe("ReadingApp request recovery", () => {
     expect(original.hash).toBe(hash);
     expect(alternative.searchParams.get("edition")).toBe(oldEdition.id);
     expect(alternative.searchParams.get("lang")).toBe("en");
+    expect(container.querySelector(".r-english-alternative time")?.textContent).toBe(oldEdition.date);
     expect(alternative.hash).toBe(hash === "#story-of-the-day" ? "" : hash);
     for (const link of [original, alternative]) {
       expect(Object.fromEntries(link.searchParams)).toMatchObject({ q: "Steam", month: "2026-08", results: "24", editions: "18" });

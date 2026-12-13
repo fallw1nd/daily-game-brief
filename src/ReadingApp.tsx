@@ -270,19 +270,25 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
     setEnglishCatalogue(undefined);
     void (async () => {
       try {
+        const locales = english ? await loadEnglishLocaleIndex(controller.signal) : undefined;
+        if (controller.signal.aborted) return;
+        // Only an unpinned English home link follows the latest readable translation.
+        const targetId = requestedId ?? locales?.latestAvailableEditionId ?? null;
+        const availability = locales?.editions.find(item => item.editionId === targetId);
+        if (locales && requestedId === null && availability?.status !== "available") {
+          throw new Error("No English edition is currently available.");
+        }
         let canonical: BriefEdition;
-        if (requestedId !== null) canonical = await loadArchivedEdition(requestedId, controller.signal);
+        if (targetId !== null) canonical = await loadArchivedEdition(targetId, controller.signal);
         else {
           const latest = await loadLatestEdition(controller.signal);
           if (latest.source === "fallback") throw new Error(t("暂时无法读取最新一期。", "The latest edition could not be loaded."));
           canonical = latest.edition;
         }
-        if (english) {
-          const locales = await loadEnglishLocaleIndex(controller.signal);
+        if (locales) {
           if (controller.signal.aborted) return;
           // The locale index can lag behind latest.json. Keep the edition actually requested.
           setEnglishCatalogue({ canonicalId: canonical.id, index: locales });
-          const availability = locales.editions.find((item) => item.editionId === canonical.id);
           if (availability?.status !== "available") throw new Error(`The ${canonical.date} edition is unavailable in English.`);
           const overlay = await loadEnglishOverlay(canonical.id, controller.signal);
           const validation = await validateEnglishOverlayForRender(canonical, overlay);
