@@ -1,0 +1,109 @@
+import { act, useRef, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ReadingArchive } from "./ReadingArchive";
+import { editionsNewestFirst } from "../lib/edition-order";
+import type { BriefEdition, BriefManifest, BriefSearchIndex } from "../types";
+import manifest from "../../public/data/manifest.json";
+import august from "../../public/data/archive/2026/08/2026-08-31-daily.json";
+import september from "../../public/data/archive/2026/09/2026-09-07-daily.json";
+
+const editions = editionsNewestFirst((manifest as BriefManifest).editions);
+const index: BriefSearchIndex = {
+  schemaVersion: 1, updatedAt: september.generatedAt,
+  entries: ([september, august] as BriefEdition[]).flatMap(edition => edition.entries.map(entry => ({
+    editionId: edition.id, issueNumber: edition.issueNumber, period: edition.period, date: edition.date, entryId: entry.id,
+    titleEn: entry.title.title_en, titleZhCn: entry.title.title_zh_cn, headline: entry.headline, summary: entry.summary,
+    platforms: entry.platforms, region: entry.region, factStatus: entry.fact_status,
+  }))),
+};
+
+let root: Root;
+const retry = vi.fn();
+function Reader({ error }: { error: boolean }) {
+  const [search, setSearch] = useState(window.location.search);
+  const ref = useRef<HTMLElement>(null);
+  return <ReadingArchive ref={ref} english={false} editionId={august.id} editions={editions}
+    manifestState="ready" searchIndex={error ? undefined : index} searchError={error}
+    requestSearch={vi.fn()} retrySearch={retry} search={search} onLocationChange={setSearch} />;
+}
+async function render(search: string, error = false) {
+  window.history.replaceState({ other: true }, "", `/daily-game-brief/${search}#archive`);
+  await act(async () => root.render(<Reader error={error} />));
+}
+const rows = () => document.querySelectorAll<HTMLAnchorElement>(".r-archive-list > a");
+const results = () => document.querySelectorAll<HTMLAnchorElement>(".r-search-result");
+const button = (text: string) => [...document.querySelectorAll("button")].find(node => node.textContent === text)!;
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  document.body.innerHTML = '<div id="root"></div>';
+  root = createRoot(document.getElementById("root")!);
+  retry.mockClear();
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  document.body.innerHTML = "";
+  vi.restoreAllMocks();
+});
+
+describe("edition and story lookup", () => {
+  it("narrows editions by month, keeps both AM and PM links and focuses the first newly revealed row", async () => {
+    await render("?cuDays=30&editions=18");
+    const select = document.querySelector("select")!;
+    const push = vi.spyOn(window.history, "pushState");
+    await act(async () => {
+      select.value = "2026-08";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(rows()).toHaveLength(6);
+    expect(Array.from(rows()).every(row => row.href.includes("edition=2026-08-"))).toBe(true);
+    expect(rows()[0].getAttribute("aria-current")).toBe("page");
+    await act(async () => button("浏览更多期次").click());
+    expect(rows()).toHaveLength(18);
+    expect(document.activeElement).toBe(rows()[6]);
+    expect(window.location.search).toBe("?cuDays=30&month=2026-08&editions=18");
+    expect(window.history.state.other).toBe(true);
+    expect(push).not.toHaveBeenCalled();
+    await act(async () => button("浏览更多期次").click());
+    expect(rows()).toHaveLength(editions.filter(item => item.date.startsWith("2026-08")).length);
+    expect(document.querySelector('a[href*="edition=2026-08-21-am"]')).not.toBeNull();
+    expect(document.querySelector('a[href*="edition=2026-08-21-pm"]')).not.toBeNull();
+  });
+
+  it("shows the actual matching platform and keeps the source edition and entry link", async () => {
+    await render("?month=2026-08&editions=18&q=sTeAm&results=24");
+    expect(results().length).toBeGreaterThan(0);
+    expect(Array.from(results()).every(row => row.href.includes("edition=2026-08-"))).toBe(true);
+    const match = document.querySelector('a[href$="edition=2026-08-31-daily#2026-08-31-daily-news-2"]')!;
+    expect(match.querySelector(":scope > div > small")?.textContent).toBe("平台 · PC（Steam）");
+    expect(match.querySelector("mark")?.textContent).toBe("Steam");
+    const original = index.entries.find(item => item.entryId === "2026-08-31-daily-news-2")!;
+    expect(match.querySelector("h3")?.textContent).toBe(original.headline);
+    expect(match.querySelector("p")?.textContent).toBe(original.summary);
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="清除搜索"]')!.click());
+    expect(document.activeElement).toBe(document.querySelector("input"));
+    expect(rows()).toHaveLength(18);
+    expect(window.location.search).toBe("?month=2026-08&editions=18");
+  });
+
+  it("treats punctuation literally and offers recovery from an empty month without broadening the filter", async () => {
+    await render("?q=%5B.*%5D%2B&month=2099-02");
+    expect(results()).toHaveLength(0);
+    expect(document.querySelector('[role="status"]')?.textContent).toContain("没有匹配");
+    await act(async () => button("清空关键词，浏览往期").click());
+    expect(rows()).toHaveLength(0);
+    expect(document.body.textContent).toContain("此月暂无可读简报");
+    await act(async () => button("查看全部月份").click());
+    expect(rows()).toHaveLength(6);
+    expect(window.location.search).toBe("");
+  });
+
+  it("keeps an unavailable index separate from no matches and preserves the query for retry", async () => {
+    await render("?month=2026-09&q=Steam", true);
+    expect(document.body.textContent).toContain("搜索暂时不可用");
+    expect(document.body.textContent).not.toContain("没有匹配");
+    await act(async () => button("重新加载").click());
+    expect(retry).toHaveBeenCalledOnce();
+    expect(window.location.search).toBe("?month=2026-09&q=Steam");
+  });
+});
