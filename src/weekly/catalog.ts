@@ -1,4 +1,6 @@
 import type { FactStatus, ImageAsset } from "../types";
+import { shiftDay } from "../lib/calendar-dates";
+import { validEditionId } from "../lib/edition-order";
 
 export interface WeeklySource {
   editionId: string;
@@ -47,7 +49,7 @@ const validURL = (value: string) => {
 
 const validDay = (day: string) => /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day))
   && new Date(day).toISOString().slice(0, 10) === day;
-const after = (day: string, days: number) => new Date(Date.parse(day) + days * 86400000).toISOString().slice(0, 10);
+export const hasVerifiedDate = (source: WeeklySource) => source.time === "verified" || source.time === "date_only";
 const copy = (value: unknown) => typeof value === "string" && value.trim().length > 0;
 const validId = (value: string) => typeof value === "string" && /^[\w-]+$/.test(value);
 const validImage = (image?: ImageAsset) => image === undefined || (
@@ -58,7 +60,7 @@ const validImage = (image?: ImageAsset) => image === undefined || (
 // Validate before handing data to React. A malformed issue goes through the
 // reader's retry state instead of taking down the application.
 function assertIssue(issue: WeeklyIssue, end: string, trial: boolean) {
-  if (issue.version !== 1 || issue.end !== end || issue.start !== after(end, -6) || issue.until !== after(end, 7)
+  if (issue.version !== 1 || issue.end !== end || issue.start !== shiftDay(end, -6) || issue.until !== shiftDay(end, 7)
       || !Number.isInteger(issue.storyCount) || issue.storyCount < 1 ||
       !(trial ? issue.mode === "pilot" : ["ai", "editorial", "extract"].includes(issue.mode)) ||
       !Array.isArray(issue.highlights) || !issue.highlights.length || issue.highlights.length > 6 ||
@@ -73,7 +75,8 @@ function assertIssue(issue: WeeklyIssue, end: string, trial: boolean) {
     }
     return refs.map(ref => {
       const s = issue.sources[ref];
-      if (!validId(ref) || !Object.hasOwn(issue.sources, ref) || !validId(s.editionId) || !validDay(s.day) || s.day > end ||
+      if (!validId(ref) || !Object.hasOwn(issue.sources, ref) || !validEditionId(s.editionId) ||
+          s.day !== s.editionId.slice(0, 10) || s.day > end || !copy(s.time) ||
           (s.topic !== undefined && !copy(s.topic)) ||
           !copy(s.headline) || (s.excerpt !== undefined && !copy(s.excerpt)) || typeof s.rumor !== "boolean" ||
           s.rumor !== (s.grade === "unconfirmed") || !Array.isArray(s.links) || !s.links.length ||
@@ -88,18 +91,29 @@ function assertIssue(issue: WeeklyIssue, end: string, trial: boolean) {
     if (!copy(h.title) || !copy(h.body) || typeof h.unknown !== "string"
         || !sources(h.refs).some(s => !s.rumor && s.day >= issue.start)) throw new Error("Invalid highlight");
   }
+  const events = new Set<string>();
   for (const event of issue.schedule) {
+    const [source] = sources([event.ref]);
+    const key = JSON.stringify([source.topic ?? event.ref, event.date]);
     if (!copy(event.title) || !validDay(event.date) || event.date <= end || event.date > issue.until
-        || sources([event.ref])[0].rumor) throw new Error("Invalid schedule");
+        || source.rumor || !hasVerifiedDate(source) || events.has(key)) throw new Error("Invalid schedule");
+    events.add(key);
   }
   issue.forecasts.forEach((p, i) => {
+    const rows = sources(p.refs);
     if (p.id !== "p" + (i + 1) || ![p.subject, p.claim, p.why, p.change, p.check].every(copy)
-        || !["低", "中"].includes(p.confidence) || sources(p.refs).some(s => s.rumor)) throw new Error("Invalid forecast");
+        || !["低", "中"].includes(p.confidence) || rows.some(s => s.rumor)
+        || !rows.some(hasVerifiedDate) || (!trial && "measure" in p)) throw new Error("Invalid forecast");
   });
   issue.reviews.forEach((r, i) => {
-    if (r.id !== "p" + (i + 1) || r.previousEnd !== after(end, -7) || ![r.subject, r.claim, r.reason].every(copy)
+    const rows = sources(r.refs, true);
+    // Only the isolated pilot catalogue supports a computed coverage verdict.
+    const resolved = !trial && r.verdict !== "尚无法判断";
+    if (r.id !== "p" + (i + 1) || r.previousEnd !== shiftDay(end, -7) || ![r.subject, r.claim, r.reason].every(copy)
         || (r.quote !== undefined && !copy(r.quote)) || !["验证", "证伪", "尚无法判断"].includes(r.verdict)
-        || sources(r.refs, true).some(s => s.day < issue.start)) throw new Error("Invalid review");
+        || rows.some(s => s.day < issue.start)
+        || (resolved && (!rows.length || rows.some(s => s.rumor || !hasVerifiedDate(s))
+          || !r.quote || [...r.quote.trim()].length < 6))) throw new Error("Invalid review");
   });
 }
 

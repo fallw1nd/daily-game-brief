@@ -3,19 +3,18 @@ import { ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, CaretDown } from "@phosph
 import { ReadingFrame } from "../components/ReadingFrame";
 import { Photo } from "../components/ReadingPhoto";
 import { readingHref, readingStatus } from "../lib/reading";
+import { sameYear, shiftDay, weekday } from "../lib/calendar-dates";
 import { legacyOutlookHref } from "../outlook/location";
-import { weeklyHref } from "../lib/weekly-location";
+import { weeklyHref, withArchiveFilters } from "../lib/weekly-location";
 import { readWeekly, weeklyDates, type WeeklyIssue } from "./catalog";
 import "./weekly.css";
 
-const md = (day: string) => day.slice(5).replace("-", ".");
-const issueLabel = (day: string) => {
-  const start = new Date(Date.parse(day) - 6 * 86400000).toISOString().slice(0, 10);
-  const sameYear = start.slice(0, 4) === day.slice(0, 4);
-  return start.replaceAll("-", ".") + " – " + (sameYear ? md(day) : day.replaceAll("-", "."));
-};
+const md = (day: string, reference = day) => day.slice(sameYear(day, reference) ? 5 : 0).replaceAll("-", ".");
+function issueLabel(day: string) {
+  const start = shiftDay(day, -6);
+  return start.replaceAll("-", ".") + " – " + md(day, start);
+}
 const origin = { pilot: "模拟试刊", ai: "AI 编辑", editorial: "AI 辅助编选", extract: "日报摘编" };
-const weekday = (day: string) => "周" + "日一二三四五六"[new Date(day).getUTCDay()];
 type OfflineImages = Record<string, string>;
 
 function Citations({ issue, refs }: { issue: WeeklyIssue; refs: string[] }) {
@@ -24,8 +23,8 @@ function Citations({ issue, refs }: { issue: WeeklyIssue; refs: string[] }) {
     return <li key={ref}>
       <div className="ww-meta">
         <time dateTime={source.day}>日报 {source.day.replaceAll("-", ".")}</time>
-        <span>{source.rumor ? "未经证实" : source.grade === "multi_source_verified" ? "多家报道" : readingStatus(source.grade, false)}</span>
-        {source.time !== "verified" && <span>{source.time === "date_only" ? "仅核日期" : "时间待核"}</span>}
+        <span className={source.rumor ? "r-warning" : undefined}>{readingStatus(source.grade, false)}</span>
+        {source.time !== "verified" && <span className={source.time === "date_only" ? undefined : "r-warning"}>{source.time === "date_only" ? "仅核日期" : "时间待核"}</span>}
       </div>
       <a className="ww-origin" href={readingHref(source.editionId, ref)}>{source.headline}<ArrowRight /></a>
       {source.excerpt && !source.headline.includes(source.excerpt) && <div className="ww-quote">“{source.excerpt}”</div>}
@@ -36,10 +35,10 @@ function Citations({ issue, refs }: { issue: WeeklyIssue; refs: string[] }) {
   })}</ul>;
 }
 
-function Evidence({ issue, refs }: { issue: WeeklyIssue; refs: string[] }) {
+function Evidence({ issue, refs, subject }: { issue: WeeklyIssue; refs: string[]; subject:string }) {
   if (!refs.length) return null;
   return <details className="ww-details">
-    <summary>引用报道 · {refs.length}<CaretDown /></summary>
+    <summary aria-label={"引用报道 · " + refs.length + " · " + subject}>引用报道 · {refs.length}<CaretDown /></summary>
     <Citations issue={issue} refs={refs} />
   </details>;
 }
@@ -48,21 +47,21 @@ function Highlight({ issue, index, images }: { issue: WeeklyIssue; index: number
   const h = issue.highlights[index];
   const photo = index === 0 ? issue.image : h.image;
   return <>
-    {index === 0 ? <h1>{h.title}</h1> : <h3>{h.title}</h3>}
+    {index === 0 ? <h1 className={h.title.startsWith("《") ? "r-hanging" : undefined}>{h.title}</h1> : <h3>{h.title}</h3>}
     {photo && <Photo asset={photo} localSource={images?.[photo.url]} lead={index === 0} english={false} />}
     <div className="ww-copy">
       <p>{h.body}</p>
       {h.unknown && <p className="ww-unknown">{h.unknown}</p>}
     </div>
-    <Evidence issue={issue} refs={h.refs} />
+    <Evidence issue={issue} refs={h.refs} subject={h.title} />
   </>;
 }
 
 function Agenda({ issue }: { issue: WeeklyIssue }) {
-  const dates = [...new Set(issue.schedule.map(item => item.date))];
-  const start = new Date(Date.parse(issue.end) + 86400000).toISOString().slice(0, 10);
+  const dates = [...new Set(issue.schedule.map(item => item.date))].sort();
+  const start = shiftDay(issue.end, 1);
   return <section id="schedule" tabIndex={-1}>
-    <header className="ww-heading"><h2>已公布日程</h2><span>{md(start)} – {md(issue.until)}</span></header>
+    <header className="ww-heading"><h2>已公布日程</h2><span>{md(start, issue.end)} – {md(issue.until, start)}</span></header>
     {dates.map(date => <div className="ww-day" key={date}>
       <time dateTime={date}>{md(date)}<span>{weekday(date)}</span></time>
       <div>{issue.schedule.filter(s => s.date === date).map(item =>
@@ -95,6 +94,7 @@ function WeeklyEdition({ issue, href, images }: { issue: WeeklyIssue; href: Href
       <div className="ww-period">
         {older && <a href={href(older)} aria-label="上一期周刊"><ArrowLeft /></a>}
         {weeklyDates.length === 1 ? <time dateTime={issue.end}>{issueLabel(issue.end)}</time> : <label>
+          <time dateTime={issue.end} aria-hidden="true">{issueLabel(issue.end)}</time>
           <select aria-label="选择周刊" value={issue.end} onChange={e => window.location.assign(href(e.target.value))}>
             {weeklyDates.map(day => <option key={day} value={day}>{issueLabel(day)}</option>)}
           </select><CaretDown />
@@ -120,12 +120,12 @@ function WeeklyEdition({ issue, href, images }: { issue: WeeklyIssue; href: Href
       {(issue.schedule.length > 0 || issue.forecasts.length > 0) && <div className="ww-outlook">
         {issue.schedule.length > 0 && <Agenda issue={issue} />}
         {issue.forecasts.length > 0 && <section id="forecasts" tabIndex={-1}>
-          <header className="ww-heading"><h2>下周预测</h2><time dateTime={issue.until}>核查至 {md(issue.until)} 日报</time></header>
+          <header className="ww-heading"><h2>下周预测</h2><time dateTime={issue.until}>核查至 {md(issue.until, issue.end)} 日报</time></header>
           {issue.forecasts.map(p => <article className="ww-prediction" key={p.id} id={p.id} tabIndex={-1}>
             <div className="ww-heading"><h3>{p.subject}</h3><span>信心{p.confidence === "低" ? "较低" : "中等"}</span></div>
             <p>{p.claim}</p>
             <details className="ww-details">
-              <summary>依据与核查条件<CaretDown /></summary>
+              <summary aria-label={"依据与核查条件 · " + p.subject}>依据与核查条件<CaretDown /></summary>
               <dl>
                 <dt>依据</dt><dd>{p.why}</dd>
                 <dt>何时改变判断</dt><dd>{p.change}</dd>
@@ -144,7 +144,7 @@ function WeeklyEdition({ issue, href, images }: { issue: WeeklyIssue; href: Href
           <a className="ww-original-claim" href={href(r.previousEnd) + "#" + r.id}>{r.claim}<ArrowUpRight /></a>
           <p>{r.reason}</p>
           {r.quote && <blockquote>{r.quote}</blockquote>}
-          <Evidence issue={issue} refs={r.refs} />
+          <Evidence issue={issue} refs={r.refs} subject={r.subject} />
         </article>)}
       </section>}
     </div>
@@ -161,9 +161,9 @@ export default function WeeklyApp({ offlineCovers }: { offlineCovers?: Record<st
   const requested = params.get("weekly");
   const end = !requested || requested === "latest" ? weeklyDates[0] : requested;
   const editionId = params.get("edition") || undefined;
-  const english = params.get("backLang") === "en";
-  const href = (date: string) => weeklyHref(date, editionId, english, offlineCovers ? "" : undefined);
-  const daily = readingHref(editionId, undefined, english);
+  const english = params.get("backLang") === "en" || params.get("lang") === "en";
+  const href = (date: string) => weeklyHref(date, editionId, english, offlineCovers ? "" : undefined, params);
+  const daily = withArchiveFilters(readingHref(editionId, undefined, english), params);
   const outlook = !offlineCovers && legacyOutlookHref(new URL(window.location.href));
   const [issue, setIssue] = useState<WeeklyIssue>();
   const [failed, setFailed] = useState(false);
@@ -189,33 +189,42 @@ export default function WeeklyApp({ offlineCovers }: { offlineCovers?: Record<st
   useEffect(() => {
     document.title = issue ? "游戏圈周刊 · " + issueLabel(issue.end) : "游戏圈周刊";
     if (!issue) return;
-    const frame = requestAnimationFrame(() => {
+    const follow = () => {
       const anchor = document.getElementById(window.location.hash.slice(1));
-      if (anchor) {
+      if (anchor?.closest("#weekly")) {
         const detail = anchor.matches(".ww-prediction") && anchor.querySelector("details");
         if (detail) detail.open = true;
         anchor.scrollIntoView({ block: "start" });
         anchor.focus({ preventScroll: true });
       }
-    });
-    const measure = () => {
-      const height = document.documentElement.scrollHeight - window.innerHeight;
-      page.current?.style.setProperty("--r-progress", String(height > 0 ? Math.min(1, Math.max(0, window.scrollY / height)) : 0));
     };
-    measure();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    // The issue is mounted. A deferred first jump could reopen a disclosure
+    // already closed with Escape after a same-document hash change.
+    follow();
+    const indicator = page.current?.querySelector<HTMLElement>(".r-reading-progress");
+    let progress = 0;
+    const measure = () => {
+      progress = 0;
+      const height = document.documentElement.scrollHeight - window.innerHeight;
+      indicator?.style.setProperty("--r-progress", String(height > 0 ? Math.min(1, Math.max(0, window.scrollY / height)) : 0));
+    };
+    const schedule = () => { if (!progress) progress = requestAnimationFrame(measure); };
+    schedule();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
     if (page.current) observer?.observe(page.current);
-    window.addEventListener("scroll", measure, { passive: true });
-    window.addEventListener("resize", measure);
+    window.addEventListener("hashchange", follow);
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
     return () => {
-      cancelAnimationFrame(frame);
+      cancelAnimationFrame(progress);
       observer?.disconnect();
-      window.removeEventListener("scroll", measure);
-      window.removeEventListener("resize", measure);
+      window.removeEventListener("hashchange", follow);
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
     };
   }, [issue]);
 
-  return <ReadingFrame pageRef={page} skipHref="#weekly" skipLabel="跳到周刊正文" navigation={
+  return <ReadingFrame pageRef={page} skipHref={issue ? "#lead" : "#weekly"} skipLabel="跳到周刊正文" navigation={
     <nav aria-label="主导航">
       <a href={daily}>{english ? "英文日报" : "日报"}</a>
       <a href={daily + "#upcoming"}>日历</a>
@@ -223,12 +232,23 @@ export default function WeeklyApp({ offlineCovers }: { offlineCovers?: Record<st
       <a href={daily + "#archive"}>往期</a>
     </nav>
   }>
-    <main id="weekly" className="ww r-container" tabIndex={-1}>
+    <main id="weekly" className="ww r-container" tabIndex={-1} onKeyDown={event => {
+      if (event.key !== "Escape" || event.defaultPrevented || !(event.target instanceof Element)) return;
+      const details = event.target.closest<HTMLDetailsElement>("details[open]");
+      if (details) {
+        event.preventDefault();
+        details.open = false;
+        details.querySelector("summary")?.focus();
+      }
+    }}>
       {issue ? <WeeklyEdition issue={issue} href={href} images={offlineCovers} /> :
         <div className="ww-state" role={failed ? "alert" : "status"}>
           {!weeklyDates.includes(end) ? <><h1>这期周刊尚未收录</h1>
             <a href={weeklyDates.length ? href(weeklyDates[0]) : daily}>{weeklyDates.length ? "查看最新周刊" : "返回日报"}<ArrowRight /></a></>
-            : failed ? <><h1>周刊暂时无法读取</h1><button className="r-button" onClick={() => setRetry(v => v + 1)}>重试</button></>
+            : failed ? <><h1>周刊暂时无法读取</h1><button className="r-button" onClick={() => {
+              document.getElementById("weekly")?.focus({preventScroll: true});
+              setRetry(v => v + 1);
+            }}>重试</button></>
               : "正在读取周刊…"}
         </div>}
     </main>

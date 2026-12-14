@@ -1,4 +1,5 @@
 import { readWeekly, weeklyDates, type WeeklyIssue } from "../weekly/catalog";
+import { shiftDay } from "../lib/calendar-dates";
 import { selectStory } from "./story";
 import { buildReview } from "./review";
 
@@ -30,14 +31,14 @@ export function createOutlookReader(catalog: Catalog, clock: () => number = Date
   async function loadReview(end = "latest") {
     const selected = date(end);
     const issue = await read(selected);
-    const previousEnd = new Date(Date.parse(issue.start) - 86400000).toISOString().slice(0, 10);
+    const previousEnd = shiftDay(issue.start, -1);
     const [previous, next] = await Promise.all([
       allowed.has(previousEnd) ? read(previousEnd) : undefined,
       allowed.has(issue.until) ? read(issue.until) : undefined,
     ]);
     return buildReview(issue, previous, next, clock());
   }
-  return { dates, loadOutlook, loadReview };
+  return { dates, loadOutlook, loadReview, clock };
 }
 
 export type OutlookReader = ReturnType<typeof createOutlookReader>;
