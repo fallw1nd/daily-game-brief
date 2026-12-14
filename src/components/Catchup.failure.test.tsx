@@ -7,20 +7,19 @@ vi.mock("./TopicTimeline", () => {
   throw new Error("chunk unavailable");
 });
 
-it("keeps the daily route reachable when the separate topic bundle has expired", async () => {
+it("keeps the heading and retry available when the separate topic bundle has expired", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const el = document.createElement("main");
   const root = createRoot(el);
-  const onClose = vi.fn();
   try {
-    await act(async () => root.render(<Catchup english error={false} onRetry={vi.fn()} onClose={onClose} />));
+    await act(async () => root.render(<Catchup english error={false} onRetry={vi.fn()} />));
     await act(async () => {
       await vi.dynamicImportSettled();
     });
     expect(el.querySelector("[role=alert]")?.textContent).toContain("Topics could not be loaded");
     expect(el.querySelector("[role=alert] button")?.textContent).toBe("Try again");
-    await act(async () => el.querySelector<HTMLButtonElement>(".cu-back")!.click());
-    expect(onClose).toHaveBeenCalledOnce();
+    expect(el.querySelector("#cu-title")?.textContent).toBe("Topics");
+    expect(el.querySelector(".cu-back")).toBeNull();
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();

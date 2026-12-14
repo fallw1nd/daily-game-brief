@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { catchupExitHref, catchupLanguageHref, catchupLocationRange, catchupShareUrl, catchupTopicHref, readCatchupLocation, writeCatchupLocation } from "./catchup-location";
+import { catchupEntryHref, catchupExitHref, catchupLanguageHref, catchupLocationRange, catchupShareUrl, catchupTopicHref, readCatchupLocation, writeCatchupLocation } from "./catchup-location";
 
 describe("catch-up location", () => {
-  it("makes reader destinations without discarding language, edition, search or catch-up filters", () => {
+  it("keeps archive context but retires topic filters in an independent reader link", () => {
     const search = "?view=reading&edition=2026-11-07-daily&lang=en&q=007&results=24&catchup=1&cuDays=custom&cuFrom=2026-11-01&cuTo=2026-11-07&cuTopic=gta-6&cuLimit=36";
     const original = new URLSearchParams(search);
-    original.delete("catchup");
+    for (const key of ["catchup", "cuDays", "cuFrom", "cuTo", "cuTopic", "cuLimit"]) original.delete(key);
     for (const anchor of ["content", "upcoming", "archive"]) {
       const target = new URL(catchupExitHref(search, anchor), "https://example.com");
       expect(target.pathname).toBe("/daily-game-brief/");
@@ -13,6 +13,21 @@ describe("catch-up location", () => {
       expect(target.hash).toBe(`#${anchor}`);
     }
     expect(catchupExitHref("?catchup=1", "archive")).toBe("/daily-game-brief/#archive");
+  });
+  it("limits related-story navigation to topic keys while preserving the host edition", () => {
+    const related = new URL("https://example.com/?edition=other&cuDays=all&cuTopic=gta-6&private=private");
+    const dest = new URL(catchupEntryHref("?edition=original&q=007&cuLimit=12&cuFrom=old", related), related);
+    expect(Object.fromEntries(dest.searchParams)).toEqual({ edition: "original", q: "007", catchup: "1", cuDays: "all", cuTopic: "gta-6" });
+    expect(dest.hash).toBe("#catchup");
+  });
+  it("uses the report language for the dossier without losing the reader's archive filters", () => {
+    const story = new URL("https://example.org/?view=reading&cuDays=all&cuTopic=steam-next-fest");
+    const destination = new URL(catchupEntryHref("?lang=en&month=2026-11", story), story);
+    expect(destination.searchParams.has("lang")).toBe(false);
+    expect(destination.searchParams.get("month")).toBe("2026-11");
+    story.searchParams.set("lang", "en");
+    const translated = new URL(catchupEntryHref("", story), story);
+    expect(translated.searchParams.get("lang")).toBe("en");
   });
   it("safely parses absent and malformed pagination and presets", () => {
     expect(readCatchupLocation("")).toEqual({ days: 7, start: "", end: "", topic: "", limit: 12 });

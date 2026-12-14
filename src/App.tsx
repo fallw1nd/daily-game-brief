@@ -6,18 +6,18 @@ import { ClassicTopbar, useClassicTheme, type ClassicAccent as Accent } from "./
 import type { Theme } from "./lib/reading-preferences";
 import { useCalendarFocus } from "./lib/calendar-focus";
 import { CalendarFocusControl } from "./components/CalendarFocusControl";
-import { calendarTitle } from "./lib/calendar-title";
 import { editionsNewestFirst } from "./lib/edition-order";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
-  ArrowUpRight,
   ChatsCircle,
   CheckCircle,
   GameController,
   PlayCircle,
   WarningCircle,
 } from "@phosphor-icons/react";
+import { ClassicRelease, EditorialImage, StorySupport } from "./components/ClassicMedia";
+import type { CalendarCard } from "./lib/calendar-cards";
 import { ClassicArchive } from "./components/ClassicArchive";
 import { useArchiveData } from "./lib/useArchiveData";
 import { EditionPager } from "./components/EditionPager";
@@ -39,10 +39,7 @@ import type {
   BriefSearchIndex,
   EditionPeriod,
   FactStatus,
-  ImageAsset,
   SectionKey,
-  SourceLink,
-  UpcomingEntry,
 } from "./types";
 
 type AppProps = {
@@ -69,8 +66,6 @@ const titleStatusLabels = {
   provisional_translation: "暂译（非官方）",
   unavailable: "暂无官方中文名",
 };
-
-const sourceKindLabels = { primary: "一手", secondary: "补充", discovery: "线索" };
 
 const periodLabels: Record<EditionPeriod, { edition: string; english: string; nextTime: string; nextEdition: string }> = {
   am: { edition: "早报", english: "MORNING", nextTime: "今日 17:00", nextEdition: "游戏晚报" },
@@ -107,66 +102,7 @@ const archivePeriodLabel = (period: EditionPeriod) => periodLabels[period].editi
 const archiveEditionTitle = (item: BriefManifestItem) =>
   item.archiveTitle?.trim() || `${archivePeriodLabel(item.period)}｜本期简报`;
 
-function resolveMediaUrl(url: string): string {
-  if (/^(https?:|data:|blob:)/.test(url)) return url;
-  return import.meta.env.BASE_URL + url.replace(/^\/+/, "");
-}
-
 const editionHref = (editionId: string, entryId?: string) => classicEditionHref(false, editionId, entryId);
-
-function EditorialImage({
-  asset,
-  kind,
-  presentation = kind === "cover" ? "cover" : "standard",
-  title,
-  unavailableNote,
-  eager = false,
-}: {
-  asset?: ImageAsset;
-  kind: "editorial" | "cover";
-  presentation?: "lead" | "feature" | "standard" | "cover";
-  title: string;
-  unavailableNote?: string;
-  eager?: boolean;
-}) {
-  const fallback = import.meta.env.BASE_URL +
-    (kind === "cover" ? "media/fallback/cover.svg" : "media/fallback/editorial.svg");
-  const requested = asset?.url ? resolveMediaUrl(asset.url) : fallback;
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [requested]);
-  const isPlaceholder = !asset || asset.placeholder === true || failed;
-
-  return (
-    <figure
-      className={`media-slot media-slot--${kind} media-slot--role-${presentation} ${isPlaceholder ? "media-slot--placeholder" : ""} media-slot--aspect-${
-        asset?.aspect ?? (kind === "cover" ? "portrait" : "landscape")
-      }`}
-    >
-      <span className="media-slot__visual">
-        <img
-          src={failed ? fallback : requested}
-          alt={isPlaceholder ? title + "：暂无可核实配图" : asset.alt}
-          loading={eager ? "eager" : "lazy"}
-          fetchPriority={eager ? "high" : "auto"}
-          onError={() => setFailed(true)}
-        />
-        {isPlaceholder && (
-          <span className="media-pending" title={unavailableNote}>
-            暂无可核实配图
-          </span>
-        )}
-      </span>
-      {!isPlaceholder && kind === "editorial" && (
-        <figcaption>
-          <span>{asset.credit}</span>
-          <a href={asset.sourceUrl} target="_blank" rel="noreferrer">
-            图源<ArrowUpRight aria-hidden="true" />
-          </a>
-        </figcaption>
-      )}
-    </figure>
-  );
-}
 
 function StatusMark({ status, timeStatus }: { status: FactStatus; timeStatus: BriefEntry["time_status"] }) {
   const uncertain = status === "unconfirmed" || timeStatus !== "verified";
@@ -184,20 +120,6 @@ function StatusMark({ status, timeStatus }: { status: FactStatus; timeStatus: Br
 function PendingMark({ tracking }: Pick<BriefEntry, "tracking">) {
   if (tracking !== true) return null;
   return <span className="pending-mark">{"\u4ecd\u5f85\u786e\u8ba4"}</span>;
-}
-
-function SourceLinks({ sources }: { sources: SourceLink[] }) {
-  return (
-    <div className="source-list">
-      {sources.map((source) => (
-        <a key={source.kind + source.url} href={source.url} target="_blank" rel="noreferrer">
-          <span>{sourceKindLabels[source.kind]}</span>
-          {source.label}
-          <ArrowUpRight aria-hidden="true" />
-        </a>
-      ))}
-    </div>
-  );
 }
 
 function StoryIdentity({ entry }: { entry: BriefEntry }) {
@@ -275,22 +197,7 @@ function StoryRow({ entry, index }: { entry: BriefEntry; index: number }) {
           {entry.releaseType && <span>{entry.releaseType}</span>}
         </div>
       </div>
-      <aside className="story-row__support">
-        <EditorialImage
-          asset={entry.images?.[0]}
-          kind="editorial"
-          presentation={index === 0 ? "feature" : "standard"}
-          title={storyTitle(entry)}
-          unavailableNote={entry.imageNote}
-        />
-        <div className="story-row__evidence">
-          <SourceLinks sources={entry.sources} />
-          <details>
-            <summary>核验说明</summary>
-            <p>{entry.verification}</p>
-          </details>
-        </div>
-      </aside>
+      <StorySupport entry={entry} index={index} title={storyTitle(entry)} />
     </article>
   );
 }
@@ -317,21 +224,8 @@ function StorySection({ id, number, title, entries, note }: { id: string; number
   );
 }
 
-export function UpcomingItem({ item, variants }: { item: UpcomingEntry; variants: UpcomingEntry[] }) {
-  const name = calendarTitle(item.title);
-  const title = name.primary;
-  return (
-    <article className="upcoming-item">
-      <EditorialImage asset={item.cover} kind="cover" presentation="cover" title={title} unavailableNote={item.coverNote} />
-      <div className="upcoming-item__body">
-        <time>{item.date}</time>
-        <h3>{title}</h3>
-        {name.original && <p lang="en">{name.original}</p>}
-        {variants.length > 1 && <p>同游戏同日安排，按平台保留来源</p>}{variants.map(variant => <div className="calendar-platform-record" key={variant.id} data-calendar-record={variant.id}><div><span>{variant.platforms.join(" / ")}</span><span>{variant.releaseType}</span><span>{variant.region}</span></div>
-        <a href={variant.source.url} target="_blank" rel="noreferrer">{variant.source.label}<ArrowUpRight aria-hidden="true" /></a></div>)}
-      </div>
-    </article>
-  );
+export function UpcomingItem(props: CalendarCard) {
+  return <ClassicRelease {...props} />;
 }
 
 function uniqueEntries(entries: Array<BriefEntry | undefined>): BriefEntry[] {
@@ -348,7 +242,7 @@ function App(props: AppProps = {}) {
   const [notice, setNotice] = useState("");
   const [failed, setFailed] = useState(false);
   const archive = useArchiveData({
-    english: false, editionId: edition?.id, injected: Boolean(props.initialEdition),
+    english: false, injected: Boolean(props.initialEdition),
     initialManifest: props.initialManifest, initialSearchIndex: props.initialSearchIndex,
     searchOnOpen: Boolean((props.initialQuery ?? new URLSearchParams(window.location.search).get("q"))?.trim()),
   });
@@ -444,7 +338,7 @@ function ClassicEdition({
           title={archiveEditionTitle} period={archivePeriodLabel} status={statusLabels} initialQuery={initialQuery}
         />
       </main>
-      <footer className="site-footer"><div className="footer-identity"><div className="brand"><span>游戏圈动态</span><small>DAILY GAME BRIEF</small></div><p>{footerCadence}</p></div><div className="footer-meta"><span>编辑与维护</span><strong>Fallw1nd-津秋</strong><small>{footerSchedule}</small></div><div className="footer-metrics" aria-label="简报归档规模"><span><strong>{manifest?.editions.length ?? "-"}</strong> 期归档</span><span><strong>{searchIndex?.entries.length ?? "-"}</strong> 条新闻可检索</span></div><div className="footer-links"><a href="https://space.bilibili.com/11108421" target="_blank" rel="noreferrer"><PlayCircle aria-hidden="true" /><span>B站</span></a><span><ChatsCircle aria-hidden="true" />微信公众号：芳墨集</span><a href="https://xiaoheihe.cn/app/user/profile/16936553" target="_blank" rel="noreferrer"><GameController aria-hidden="true" /><span>小黑盒</span></a></div></footer>
+      <footer className="site-footer"><div className="footer-identity"><div className="brand"><span>游戏圈动态</span><small>DAILY GAME BRIEF</small></div><p>{footerCadence}</p></div><div className="footer-meta"><span>编辑与维护</span><strong>Fallw1nd-津秋</strong><small>{footerSchedule}</small></div><div className="footer-metrics" aria-label="简报归档规模"><span><strong>{manifest?.editions.length ?? "-"}</strong> 期归档</span>{searchIndex && <span><strong>{searchIndex.entries.length}</strong> 条新闻可检索</span>}</div><div className="footer-links"><a href="https://space.bilibili.com/11108421" target="_blank" rel="noreferrer"><PlayCircle aria-hidden="true" /><span>B站</span></a><span><ChatsCircle aria-hidden="true" />微信公众号：芳墨集</span><a href="https://xiaoheihe.cn/app/user/profile/16936553" target="_blank" rel="noreferrer"><GameController aria-hidden="true" /><span>小黑盒</span></a></div></footer>
     </div>
   );
 }

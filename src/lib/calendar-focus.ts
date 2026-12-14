@@ -51,14 +51,19 @@ export function useCalendarFocus(items: UpcomingEntry[], editionId?: string, lat
   );
   const [expandedKey, setExpandedKey] = useState<string>();
   useEffect(() => setExpandedKey((current) => (current === key ? current : undefined)), [key]);
-  const expanded = key !== undefined && expandedKey === key;
+  // Keep the editorial selection intact even when it is empty. Both readers
+  // show all recorded releases unless there are two useful views to switch.
+  const canToggle = status === "available" && focusCards.length > 0 && focusCards.length < all.length;
+  const expanded = canToggle && expandedKey === key;
+  const showSelection = canToggle && !expanded;
   const showAll = useCallback(() => setExpandedKey(key), [key]);
   return {
     status,
     selected,
+    canToggle,
     expanded,
-    items: expanded ? items : selected,
-    cards: expanded ? all : focusCards,
+    items: showSelection ? selected : items,
+    cards: showSelection ? focusCards : all,
     allCards: all,
     total: items.length,
     totalCards: all.length,

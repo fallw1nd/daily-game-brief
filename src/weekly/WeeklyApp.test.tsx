@@ -109,6 +109,54 @@ describe("weekly issues", () => {
     expect(element("main").textContent).not.toMatch(/下周预测|尚无法判断|AI 编辑|让我们|总而言之/);
   });
 
+  it("consolidates an exact photo credit and keeps a distinct image from the same publisher linked separately", async () => {
+    const issue = structuredClone(await catalog.readWeekly(sample));
+    const [lead, other] = issue.highlights;
+    const same = issue.sources[lead.refs[0]].links[0];
+    const different = issue.sources[other.refs[0]].links[0];
+    issue.image = { ...issue.image!, sourceUrl: same.url, credit: "供图机构" };
+    other.image = { ...issue.image, sourceUrl: different.url + "#photo", credit: different.label };
+    vi.spyOn(catalog, "readWeekly").mockResolvedValueOnce(issue);
+    await open("weekly=" + sample);
+    expect(element(".ww-lead summary").textContent).toContain("报道与图源");
+    expect(document.querySelectorAll('.ww-lead a[href="' + same.url + '"]')).toHaveLength(1);
+    expect(element(".ww-lead .ww-external a").textContent).toBe(same.label + " · 图源 供图机构");
+    expect(element(".ww-news .r-photo a").getAttribute("href")).toBe(other.image.sourceUrl);
+    expect(element(".ww-news .ww-external a").getAttribute("href")).toBe(different.url);
+  });
+
+  it("restores the exact opened original and other disclosures on Back, without extra history or modified-click effects", async () => {
+    const issue = structuredClone(await catalog.readWeekly(sample));
+    const id = issue.highlights[0].refs[0];
+    issue.forecasts[1].refs = [id];
+    vi.spyOn(catalog, "readWeekly").mockResolvedValue(issue);
+    await open("weekly=" + sample + "&q=Steam&month=2026-11");
+    history.replaceState({ other: 2 }, "", "#forecasts");
+    const length = history.length;
+    element<HTMLDetailsElement>(".ww-lead details").open = true;
+    element<HTMLDetailsElement>("#p2 details").open = true;
+    const trigger = element("#p2 .ww-origin");
+    expect(trigger.getAttribute("href")).toContain("&q=Steam&month=2026-11#" + id);
+    const activate = (ctrlKey: boolean) => {
+      document.addEventListener("click", e => e.preventDefault(), { once: true });
+      trigger.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey }));
+    };
+    activate(true);
+    expect(history.state).toEqual({ other: 2 });
+    activate(false);
+    expect(history.state.weeklyReturn).toMatchObject({ ref: id, end: sample });
+    expect(history.length).toBe(length);
+    await act(async () => root.render(null));
+    await act(async () => root.render(<WeeklyApp />));
+    await vi.waitFor(() => expect(element("#p2 .ww-origin")).not.toBeNull());
+    expect(document.activeElement).toBe(element("#p2 .ww-origin"));
+    expect(element<HTMLDetailsElement>("#p2 details").open).toBe(true);
+    expect(element<HTMLDetailsElement>(".ww-lead details").open).toBe(true);
+    expect(element<HTMLDetailsElement>("#p1 details").open).toBe(false);
+    expect(history.state).toEqual({ other: 2 });
+    expect(location.hash).toBe("#forecasts");
+  });
+
   it("isolates real issues from simulations and refuses unsafe links or images", async () => {
     const pilot = await catalog.readWeekly(sample);
     expect(catalog.weeklyCatalog({ "../pilots/2026-12-13.json": async () => pilot }).weeklyDates).toEqual([]);
@@ -173,7 +221,7 @@ describe("weekly issues", () => {
     Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { value: vi.fn(), configurable: true });
     try {
       await open("weekly="+sample);
-      history.replaceState(null,"","#p2");
+      history.replaceState(null,"","#%70%32");
       await act(async () => {window.dispatchEvent(new HashChangeEvent("hashchange"));});
       expect(document.activeElement?.id).toBe("p2");
       const details = element<HTMLDetailsElement>("#p2 details");

@@ -325,7 +325,9 @@ describe("ReadingApp request recovery", () => {
     const chinese = new URL(container.querySelector<HTMLAnchorElement>(".r-controls a")!.href);
     expect(chinese.searchParams.get("edition")).toBe(oldEdition.id);
     expect(chinese.searchParams.has("lang")).toBe(false);
-    expect(container.querySelector(".r-pager")?.textContent).toContain(`Read the latest in Chinese · ${edition.date}`);
+    const latest = container.querySelector('.r-pager a[hreflang="zh-CN"]');
+    expect(latest?.textContent).toContain("Latest in Chinese");
+    expect(latest?.querySelector("time")?.dateTime).toBe(edition.date);
     expect(callsTo("locales/en/index.json")).toHaveLength(1);
     expect(callsTo("latest.json")).toHaveLength(0);
     expect(callsTo(`${edition.id}.json`)).toHaveLength(0);

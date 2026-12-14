@@ -1,5 +1,4 @@
-import { lazy, Suspense } from "react";
-import { ArrowLeft } from "@phosphor-icons/react";
+import { lazy, Suspense, type MouseEvent, type Ref } from "react";
 import type { BriefSearchIndex } from "../types";
 import "./catchup-header.css";
 
@@ -9,6 +8,8 @@ export interface TopicProps {
   error: boolean;
   onRetry: () => void;
   onLocationChange?: (search: string) => void;
+  departureRef?: Ref<() => void>;
+  onRead?: (event: MouseEvent<HTMLAnchorElement>) => void;
 }
 
 function TimelineFailure({ english }: TopicProps) {
@@ -24,9 +25,8 @@ function TimelineFailure({ english }: TopicProps) {
 
 const Timeline = lazy(() => import("./TopicTimeline").catch(() => ({ default: TimelineFailure })));
 
-// Keep the focus target and the way back available while the filters and
-// results load in parallel with the search index, even after a deployment.
-export function Catchup({ onClose, ...props }: TopicProps & { onClose: () => void }) {
+// The global navigation stays available even when this lazy bundle fails.
+export function Catchup(props: TopicProps) {
   const t = (zh: string, en: string) => (props.english ? en : zh);
   return (
     <section className="cu" id="catchup" tabIndex={-1} aria-labelledby="cu-title">
@@ -34,10 +34,6 @@ export function Catchup({ onClose, ...props }: TopicProps & { onClose: () => voi
         <h1 id="cu-title" tabIndex={-1}>
           {t("主题追踪", "Topics")}
         </h1>
-        <button className="cu-back" onClick={onClose}>
-          <ArrowLeft aria-hidden="true" />
-          {t("回到日报", "Back to the daily brief")}
-        </button>
       </header>
       <Suspense
         fallback={

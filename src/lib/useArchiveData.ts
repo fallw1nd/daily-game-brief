@@ -5,7 +5,6 @@ import type { BriefManifest, BriefSearchIndex } from "../types";
 
 interface Options {
   english: boolean;
-  editionId?: string;
   injected?: boolean;
   initialManifest?: BriefManifest | null;
   initialSearchIndex?: BriefSearchIndex | null;
@@ -16,7 +15,6 @@ interface Options {
 // retry of one must leave the edition, the other index and the viewport intact.
 export function useArchiveData({
   english,
-  editionId,
   injected,
   initialManifest,
   initialSearchIndex,
@@ -28,10 +26,14 @@ export function useArchiveData({
     initialManifest ? "ready" : injected ? "error" : "loading"
   );
   const [manifestRetry, setManifestRetry] = useState(0);
-  const [searchRetry, setSearchRetry] = useState(0);
-  const [searchRequested, setSearchRequested] = useState(searchOnOpen);
-  const [result, setResult] = useState<{ english: boolean; index?: BriefSearchIndex }>();
-  const requestSearch = useCallback(() => setSearchRequested(true), []);
+  const language = english ? "en" : "zh";
+  const [requested, setRequested] = useState<"en" | "zh">();
+  const requestSearch = useCallback(() => setRequested(language), [language]);
+  const searchRequested = searchOnOpen || requested === language;
+  // A Chinese source in the English Outlook can open Chinese coverage.
+  // Keep the reader's original search intact throughout this round trip.
+  const [indexes, setIndexes] = useState<Partial<Record<"zh" | "en", BriefSearchIndex | null>>>({});
+  const result = initialSearchIndex ?? indexes[language];
 
   useEffect(() => {
     if (injected || initialManifest) return;
@@ -50,40 +52,18 @@ export function useArchiveData({
     return () => controller.abort();
   }, [injected, initialManifest, manifestRetry]);
 
+  // Browsing editions only needs the manifest. Fetch full text on search
+  // intent, an existing query or a topic visit, even without IntersectionObserver.
   useEffect(() => {
-    const target = archiveRef.current;
-    if (!target || !editionId || searchRequested || initialSearchIndex) return;
-    if (typeof IntersectionObserver === "undefined") {
-      requestSearch();
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          requestSearch();
-          observer.disconnect();
-        }
-      },
-      { rootMargin: "200px" }
-    );
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [editionId, initialSearchIndex, requestSearch, searchRequested]);
-
-  useEffect(() => {
-    if (initialSearchIndex || !searchRequested) return;
+    if (result !== undefined || !searchRequested) return;
     const controller = new AbortController();
-    setResult(undefined);
-    const load = english ? loadEnglishSearchIndex : loadSearchIndex;
-    void load(controller.signal)
-      .then((index) => {
-        if (!controller.signal.aborted) setResult({ english, index });
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setResult({ english });
-      });
+    const load = language === "en" ? loadEnglishSearchIndex : loadSearchIndex;
+    const finish = (value: BriefSearchIndex | null) => {
+      if (!controller.signal.aborted) setIndexes((prev) => ({ ...prev, [language]: value }));
+    };
+    void load(controller.signal).then(finish, () => finish(null));
     return () => controller.abort();
-  }, [english, initialSearchIndex, searchRetry, searchRequested]);
+  }, [language, result, searchRequested]);
 
   return {
     archiveRef,
@@ -91,8 +71,11 @@ export function useArchiveData({
     manifestState,
     retryManifest: () => setManifestRetry((value) => value + 1),
     requestSearch,
-    searchIndex: initialSearchIndex ?? (result?.english === english ? result.index : undefined),
-    searchError: result?.english === english && !result.index,
-    retrySearch: () => setSearchRetry((value) => value + 1),
+    searchIndex: result ?? undefined,
+    searchError: result === null,
+    retrySearch: () => {
+      requestSearch();
+      setIndexes((prev) => ({ ...prev, [language]: undefined }));
+    },
   };
 }

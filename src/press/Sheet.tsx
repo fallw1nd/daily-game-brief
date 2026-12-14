@@ -88,6 +88,7 @@ export function Sheet({ label, title, children, english, menu, onDismiss, onStep
       className={"r-sheet" + (menu ? " r-menu-sheet" : "")}
       ref={ref}
       aria-label={label}
+      lang={english ? "en" : "zh-CN"}
       onCancel={(event) => {
         event.preventDefault();
         dismiss();

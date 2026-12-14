@@ -1,21 +1,27 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { ArrowDown, ArrowUpRight, CaretDown, Link, MagnifyingGlass, SortAscending, SortDescending, X } from "@phosphor-icons/react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { ArrowDownIcon as ArrowDown } from "@phosphor-icons/react/ArrowDown";
+import { ArrowLeftIcon as ArrowLeft } from "@phosphor-icons/react/ArrowLeft";
+import { ArrowUpRightIcon as ArrowUpRight } from "@phosphor-icons/react/ArrowUpRight";
+import { CaretDownIcon as CaretDown } from "@phosphor-icons/react/CaretDown";
+import { CaretRightIcon as CaretRight } from "@phosphor-icons/react/CaretRight";
+import { LinkIcon as Link } from "@phosphor-icons/react/Link";
+import { SortAscendingIcon as SortAscending } from "@phosphor-icons/react/SortAscending";
+import { SortDescendingIcon as SortDescending } from "@phosphor-icons/react/SortDescending";
 import type { BriefSearchEntry } from "../types";
 import type { TopicProps } from "./Catchup";
 import {
   catchupCounts,
   catchupCoverage,
   catchupTopics,
-  createTopicFinder,
   filterCatchup,
   newestEditionsFirst,
   platformNoteOnly,
   topicKey,
   topicLabel,
   validCatchupDate,
-  type CatchupTopic,
 } from "../lib/catchup";
 import { readingHref, readingStatus } from "../lib/reading";
+import { primaryClick } from "../lib/reader-location";
 import {
   catchupLocationRange,
   catchupPageSize,
@@ -25,127 +31,32 @@ import {
   type CatchupDays,
   type CatchupLocation,
 } from "../lib/catchup-location";
+import { TopicChooser, type TopicInput } from "./TopicChooser";
 import { PinnedTopics } from "./PinnedTopics";
+import { currentPosition, rememberPosition, restorePosition, topicDraft } from "./TopicTimeline.position";
 import "./catchup.css";
 
 function isRumor(item: BriefSearchEntry) {
   return item.factStatus === "unconfirmed" || item.section === "rumors";
 }
 
+function topicPage() {
+  return { search: window.location.search, position: currentPosition() };
+}
+
 function initialFiltersOpen(location: CatchupLocation) {
-  const saved = window.history.state?.catchupPosition;
-  if (saved?.search === window.location.search && typeof saved.open === "boolean") return saved.open;
-  return !location.topic;
+  return currentPosition()?.open ?? !location.topic;
 }
 
-// A query narrows the choices only. Keep typing local so the timeline and
-// its position survive each keystroke, including IME pre-edit updates.
-function TopicChooser({
-  stories,
-  topics,
-  counts,
-  topic,
-  english,
-  onChoose,
-}: {
-  stories: BriefSearchEntry[];
-  topics: CatchupTopic[];
-  counts: Map<string, number>;
-  topic: string;
-  english: boolean;
-  onChoose: (key: string, reveal?: boolean) => void;
-}) {
-  const t = (zh: string, en: string) => (english ? en : zh);
-  const [query, setQuery] = useState("");
-  const search = useRef<HTMLInputElement>(null);
-  const select = useRef<HTMLSelectElement>(null);
-  const find = useMemo(() => createTopicFinder(stories), [stories]);
-  const matches = useMemo(() => (query.trim() ? find(query) : null), [find, query]);
-  const options = useMemo(
-    () =>
-      topics.map(({ key, label }) =>
-        !matches || matches.has(key) || key === topic ? (
-          <option key={key} value={key}>
-            {label} · {counts.get(key) ?? 0}
-          </option>
-        ) : null
-      ),
-    [topics, counts, matches, topic]
-  );
-  function clear() {
-    setQuery("");
-    search.current?.focus();
-  }
-
-  return (
-    <div className="cu-topic-select">
-      <div className="cu-topic-label">
-        <label htmlFor="cu-topic-search">{t("查找主题", "Find a topic")}</label>
-        <small id="cu-topic-matches" role="status">
-          {matches
-            ? t(`找到 ${matches.size} 个主题`, `${matches.size} matching ${matches.size === 1 ? "topic" : "topics"}`)
-            : t(`共 ${topics.length} 个主题`, `${topics.length} topics`)}
-        </small>
-      </div>
-      <div className="cu-query">
-        <MagnifyingGlass aria-hidden="true" />
-        <input
-          id="cu-topic-search"
-          ref={search}
-          type="search"
-          value={query}
-          enterKeyHint="search"
-          autoCapitalize="none"
-          spellCheck={false}
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-            if (event.key === "Escape" && query) {
-              event.preventDefault();
-              clear();
-            } else if (event.key === "Enter" && matches?.size) {
-              event.preventDefault();
-              if (matches.size === 1) onChoose([...matches][0], true);
-              else select.current?.focus();
-            }
-          }}
-          placeholder={t("中文或英文名称", "Chinese or English name")}
-          aria-controls="cu-topic-choice"
-          aria-describedby="cu-topic-matches"
-        />
-        {query && (
-          <button type="button" onClick={clear}>
-            <X aria-hidden="true" />
-            <span className="r-sr-only">{t("清除搜索", "Clear search")}</span>
-          </button>
-        )}
-      </div>
-      <label htmlFor="cu-topic-choice" className="r-sr-only">
-        {t("选择主题", "Choose a topic")}
-      </label>
-      <select
-        id="cu-topic-choice"
-        ref={select}
-        aria-describedby="cu-topic-matches"
-        value={topic}
-        onChange={(event) => onChoose(event.target.value)}
-      >
-        <option value="">{t("全部主题", "All topics")}</option>
-        {topic && !topics.some((item) => item.key === topic) && (
-          <option value={topic}>{t("此主题未收录", "Topic not indexed")}</option>
-        )}
-        {options}
-      </select>
-    </div>
-  );
-}
-
-export default function TopicTimeline({ index, english, error, onRetry, onLocationChange }: TopicProps) {
+export default function TopicTimeline({
+  index, english, error, onRetry, onLocationChange, departureRef, onRead,
+}: TopicProps) {
   const t = (zh: string, en: string) => (english ? en : zh);
   const { stories, earliest, latest } = useMemo(() => catchupCoverage(index?.entries ?? []), [index]);
-  const [search, setSearch] = useState(() => window.location.search);
+  const [{ search, position }, setPage] = useState(topicPage);
   const location = readCatchupLocation(search, stories.length);
   const { days, topic, limit, order } = location;
+  const fromList = Boolean(topic && position?.returnToList);
   const range = catchupLocationRange(location, earliest, latest);
   const { start, end } = range;
   const validStart = validCatchupDate(start);
@@ -166,16 +77,28 @@ export default function TopicTimeline({ index, english, error, onRetry, onLocati
     const filtered = topic ? inRange.filter((item) => topicKey(item) === topic) : inRange;
     return order === "latest" ? newestEditionsFirst(filtered) : filtered;
   }, [topic, inRange, order]);
-  const uncertain = useMemo(() => results.filter(isRumor).length, [results]);
+  const { uncertain, editions } = useMemo(() => {
+    const issues = new Set<string>();
+    let uncertain = 0;
+    for (const story of results) {
+      issues.add(story.editionId);
+      if (isRumor(story)) uncertain++;
+    }
+    return { uncertain, editions: issues.size };
+  }, [results]);
   const remaining = results.length - limit;
   const [shareStatus, setShareStatus] = useState<"" | "copied" | "manual">("");
   const [shareUrl, setShareUrl] = useState("");
   const copyAttempt = useRef(0);
   const manual = useRef<HTMLInputElement>(null);
   const timeline = useRef<HTMLDivElement>(null);
+  const chooser = useRef<TopicInput>(null);
   const enterTarget = useRef<EventTarget | null>(null);
-  const restorePending = useRef(true);
-  const focusNext = useRef<"title" | "search" | number | null>(null);
+  const focusNext = useRef<"title" | number | null>(null);
+
+  useImperativeHandle(departureRef, () => () => {
+    if (timeline.current) rememberPosition(timeline.current, filtersOpen, chooser.current?.query ?? "");
+  });
 
   function resetShare() {
     copyAttempt.current += 1;
@@ -183,18 +106,28 @@ export default function TopicTimeline({ index, english, error, onRetry, onLocati
     setShareUrl("");
   }
 
-  function updateLocation(next: CatchupLocation) {
+  function updateLocation(next: CatchupLocation, drill = false) {
     resetShare();
     const url = writeCatchupLocation(new URL(window.location.href), next);
-    window.history.replaceState({ ...window.history.state, catchupPosition: null }, "", url);
-    setSearch(url.search);
+    // Typing and filtering stay in the current entry. Opening a topic from a
+    // specific report is navigation, so Back must lead to that report.
+    const catchupPosition = next.topic && (fromList || drill) ? { search: url.search, returnToList: true } : null;
+    const state = { ...window.history.state, catchupPosition };
+    if (drill) {
+      if (state.readerOrigin) state.readerOrigin = { ...state.readerOrigin, depth: state.readerOrigin.depth + 1 };
+      window.history.pushState(state, "", url);
+    } else {
+      window.history.replaceState(state, "", url);
+    }
+    setPage(topicPage());
     onLocationChange?.(url.search);
   }
   useEffect(() => {
     const restore = () => {
-      restorePending.current = true;
+      if (new URLSearchParams(window.location.search).get("catchup") !== "1") return;
       resetShare();
-      setSearch(window.location.search);
+      chooser.current?.setQuery(topicDraft());
+      setPage(topicPage());
       const next = readCatchupLocation(window.location.search);
       setFiltersOpen(initialFiltersOpen(next));
     };
@@ -205,46 +138,29 @@ export default function TopicTimeline({ index, english, error, onRetry, onLocati
     };
   }, []);
 
+  // Closing a report can revisit the same filter URL with a new reading
+  // position, even though the topic timeline never unmounted.
   useEffect(() => {
-    if (!index || !restorePending.current) return;
-    const saved = window.history.state?.catchupPosition;
-    if (saved?.search !== window.location.search || !Number.isFinite(saved?.y) || saved.y < 0) {
-      restorePending.current = false;
-      return;
-    }
+    if (!index || typeof position?.y !== "number" || !Number.isFinite(position.y) || position.y < 0) return;
     let second = 0;
     const first = requestAnimationFrame(() => {
-      second = requestAnimationFrame(() => {
-        restorePending.current = false;
-        const row = Array.from(timeline.current?.querySelectorAll("a") ?? []).find((link) => link.href === saved.href);
-        if (saved.keyboard) row?.focus({ preventScroll: true });
-        // Older entries only have y. Prefer the original link if filters, fonts or pins have since changed height.
-        const top = row && Number.isFinite(saved.top) ? window.scrollY + row.getBoundingClientRect().top - saved.top : saved.y;
-        window.scrollTo({ top, behavior: "instant" });
-      });
+      second = requestAnimationFrame(() => restorePosition(timeline.current, position));
     });
     return () => {
       cancelAnimationFrame(first);
       cancelAnimationFrame(second);
     };
-  }, [index, search]);
+  }, [index, position]);
 
   function savePosition(event: MouseEvent<HTMLAnchorElement>) {
     const link = event.currentTarget;
     const keyboard = event.detail === 0 || enterTarget.current === link;
     enterTarget.current = null;
-    if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!primaryClick(event)) return;
     const url = writeCatchupLocation(new URL(window.location.href), { ...location, ...range });
-    const catchupPosition = {
-      search: url.search,
-      y: window.scrollY,
-      href: link.href,
-      top: link.getBoundingClientRect().top,
-      keyboard,
-      open: filtersOpen,
-    };
-    window.history.replaceState({ ...window.history.state, catchupPosition }, "", url);
+    rememberPosition(timeline.current, filtersOpen, chooser.current?.query ?? "", link, keyboard, url);
     onLocationChange?.(url.search);
+    onRead?.(event);
   }
 
   useLayoutEffect(() => {
@@ -253,8 +169,8 @@ export default function TopicTimeline({ index, english, error, onRetry, onLocati
     focusNext.current = null;
     const target =
       typeof next === "number"
-        ? timeline.current?.querySelectorAll<HTMLElement>(".cu-story h3")[next]
-        : document.getElementById(next === "search" ? "cu-topic-search" : "cu-results-title");
+        ? timeline.current?.querySelectorAll<HTMLElement>(".cu-story h3 a")[next]
+        : document.getElementById("cu-results-title");
     target?.focus({ preventScroll: true });
     target?.scrollIntoView?.({ block: "start", behavior: "instant" });
   });
@@ -280,12 +196,36 @@ export default function TopicTimeline({ index, english, error, onRetry, onLocati
 
   function chooseDays(value: CatchupDays) {
     const next = { ...location, days: value, start: "", end: "", limit: catchupPageSize };
-    updateLocation({ ...next, ...(value === "custom" ? range : catchupLocationRange(next, earliest, latest)) });
+    const dates = value === "custom" ? range : catchupLocationRange(next, earliest, latest);
+    if (value === days && dates.start === start && dates.end === end) return;
+    updateLocation({ ...next, ...dates });
   }
-  function chooseTopic(value: string, reveal = false) {
+  function chooseTopic(value: string) {
+    if (!value && fromList) {
+      window.history.back();
+      return;
+    }
+    chooser.current?.setQuery("");
+    if (value === topic) {
+      // Accepting the current topic dismisses the popup without resetting pages.
+      const title = document.getElementById("cu-results-title");
+      title?.focus({ preventScroll: true });
+      title?.scrollIntoView?.({ block: "start", behavior: "instant" });
+      return;
+    }
     if (!value) setFiltersOpen(true);
-    if (reveal) focusNext.current = value ? "title" : "search";
+    focusNext.current = "title";
     updateLocation({ ...location, ...range, topic: value, limit: catchupPageSize });
+  }
+  function openTopic(event: MouseEvent<HTMLButtonElement>, key: string) {
+    const button = event.currentTarget;
+    const keyboard = event.detail === 0 || enterTarget.current === button;
+    enterTarget.current = null;
+    rememberPosition(timeline.current, filtersOpen, chooser.current?.query ?? "", button, keyboard);
+    chooser.current?.setQuery("");
+    setFiltersOpen(false);
+    focusNext.current = "title";
+    updateLocation({ ...location, ...range, topic: key, limit: catchupPageSize }, true);
   }
   const newest = order === "latest";
   const orderLabel = newest ? t("最新在前", "Newest first") : t("最早在前", "Oldest first");
@@ -303,7 +243,13 @@ export default function TopicTimeline({ index, english, error, onRetry, onLocati
     </p>
   ) : (
     <>
-      <details className="cu-filters" open={filtersOpen} onToggle={(event) => setFiltersOpen(event.currentTarget.open)}>
+      <details
+        className="cu-filters"
+        open={filtersOpen}
+        onToggle={(event) => {
+          if (filtersOpen !== event.currentTarget.open) setFiltersOpen(event.currentTarget.open);
+        }}
+      >
         <summary>
           {t("时间与主题", "Dates and topic")}
           <CaretDown aria-hidden="true" />
@@ -347,7 +293,15 @@ export default function TopicTimeline({ index, english, error, onRetry, onLocati
               </div>
             )}
           </fieldset>
-          <TopicChooser stories={stories} topics={topics} counts={counts} topic={topic} english={english} onChoose={chooseTopic} />
+          <TopicChooser
+            ref={chooser}
+            stories={stories}
+            topics={topics}
+            counts={counts}
+            topic={topic}
+            english={english}
+            onChoose={chooseTopic}
+          />
         </div>
       </details>
       <div className="cu-layout">
@@ -366,8 +320,9 @@ export default function TopicTimeline({ index, english, error, onRetry, onLocati
               {selected?.label ?? (topic ? t("此主题未收录", "Topic not indexed") : t("新闻记录", "Stories"))}
             </h2>
             {topic && (
-              <button className="cu-text-button" onClick={() => chooseTopic("", true)}>
-                {t("全部主题", "All topics")}
+              <button className="cu-text-button" onClick={() => chooseTopic("")}>
+                {fromList && <ArrowLeft aria-hidden="true" />}
+                {fromList ? t("返回列表", "Back to list") : t("全部主题", "All topics")}
               </button>
             )}
           </header>
@@ -395,7 +350,7 @@ export default function TopicTimeline({ index, english, error, onRetry, onLocati
               selected={selected}
               activeTopic={topic}
               english={english}
-              onChoose={(key) => chooseTopic(key, true)}
+              onChoose={chooseTopic}
             />
             {results.length > 1 && (
               <button
@@ -432,27 +387,24 @@ export default function TopicTimeline({ index, english, error, onRetry, onLocati
               )}
             </div>
           </div>
-          {valid && !results.length && (
+          {valid && !results.length && (!topic || selected) && (
             <div className="cu-empty">
-              <h3>{t("本期内没有相关报道", "No indexed stories in this window")}</h3>
-              <p>{t("不代表没有新消息。", "This does not mean nothing happened.")}</p>
-              {(!topic || selected) && stories.length > 0 && (
-                <button
-                  className="r-button"
-                  onClick={() => {
-                    focusNext.current = "title";
-                    chooseDays("all");
-                  }}
-                >
-                  {t(`查看全部 ${selected?.count ?? stories.length} 条`, `View all ${selected?.count ?? stories.length}`)}
-                </button>
-              )}
+              <h3>{t("所选时段未收录相关报道", "No indexed stories in this window")}</h3>
+              <button
+                className="r-button"
+                onClick={() => {
+                  focusNext.current = "title";
+                  chooseDays("all");
+                }}
+              >
+                {t(`查看全部 ${selected?.count ?? stories.length} 条`, `View all ${selected?.count ?? stories.length}`)}
+              </button>
             </div>
           )}
           {results.slice(0, limit).map((item) => {
             const rumor = isRumor(item);
             const key = topicKey(item);
-            const linkLabel = t("原期与来源核验", "Original edition & sources");
+            const linkLabel = onRead ? t("报道与来源", "Story & sources") : t("原期与来源", "Original edition & sources");
             return (
               <article className="cu-story" key={`${item.editionId}-${item.entryId}`}>
                 <div className="cu-date">
@@ -460,7 +412,7 @@ export default function TopicTimeline({ index, english, error, onRetry, onLocati
                   <span>{item.date.slice(0, 4)}</span>
                 </div>
                 <div className="cu-story-meta">
-                  {!topic && key && <button onClick={() => chooseTopic(key, true)}>{topicLabel(item, english)}</button>}
+                  {!topic && key && <button onClick={(event) => openTopic(event, key)}>{topicLabel(item, english)}</button>}
                   {!english && item.titleStatus === "provisional_translation" && !item.headline.includes("暂译") && (
                     <span className="cu-rumor">暂译（非官方）</span>
                   )}
@@ -470,22 +422,22 @@ export default function TopicTimeline({ index, english, error, onRetry, onLocati
                   </span>
                 </div>
                 <div className="cu-story-copy">
-                  <h3 tabIndex={-1}>{item.headline}</h3>
-                  <p>{item.summary}</p>
-                  <div className="cu-story-links">
+                  <h3>
                     <a
                       href={readingHref(item.editionId, item.entryId, english)}
-                      aria-label={linkLabel + " · " + item.headline}
+                      aria-label={item.headline + " · " + linkLabel}
+                      aria-haspopup={onRead ? "dialog" : undefined}
                       onClick={savePosition}
                     >
-                      {linkLabel}
-                      <ArrowUpRight aria-hidden="true" />
+                      <span>{item.headline}</span>
+                      {onRead ? <CaretRight aria-hidden="true" /> : <ArrowUpRight aria-hidden="true" />}
                     </a>
-                    <small>
-                      NO.{String(item.issueNumber).padStart(3, "0")}
-                      {item.platforms.length && !platformNoteOnly(item) ? ` · ${item.platforms.join(" / ")}` : ""}
-                    </small>
-                  </div>
+                  </h3>
+                  <p>{item.summary}</p>
+                  <small className="cu-issue">
+                    NO.{String(item.issueNumber).padStart(3, "0")}
+                    {item.platforms.length && !platformNoteOnly(item) ? ` · ${item.platforms.join(" / ")}` : ""}
+                  </small>
                 </div>
               </article>
             );
@@ -506,26 +458,30 @@ export default function TopicTimeline({ index, english, error, onRetry, onLocati
             </button>
           )}
         </div>
-        <aside className="cu-sidebar" aria-labelledby="cu-counts">
-          <div className="cu-note">
-            <h2 id="cu-counts">{t("统计", "Counts")}</h2>
-            <dl>
-              <div>
-                <dt>{t("所选记录", "Selected stories")}</dt>
-                <dd>{results.length}</dd>
-              </div>
-              <div>
-                <dt>{t("传闻 / 未证实", "Rumor / unconfirmed")}</dt>
-                <dd>{uncertain}</dd>
-              </div>
-              <div>
-                <dt>{t("期间主题", "Topics in period")}</dt>
-                <dd>{counts.size}</dd>
-              </div>
-            </dl>
-          </div>
+        <aside className="cu-sidebar" aria-labelledby={results.length > 1 ? "cu-counts" : "cu-coverage-title"}>
+          {results.length > 1 && (
+            <div className="cu-note">
+              <h2 id="cu-counts">{t("统计", "Counts")}</h2>
+              <dl>
+                <div>
+                  <dt>{t("来源期数", "Editions")}</dt>
+                  <dd>{editions}</dd>
+                </div>
+                <div>
+                  <dt>{t("传闻 / 未证实", "Rumor / unconfirmed")}</dt>
+                  <dd>{uncertain}</dd>
+                </div>
+                {!topic && (
+                  <div>
+                    <dt>{t("期间主题", "Topics in period")}</dt>
+                    <dd>{counts.size}</dd>
+                  </div>
+                )}
+              </dl>
+            </div>
+          )}
           <details className="cu-coverage">
-            <summary>
+            <summary id="cu-coverage-title">
               {t("收录范围", "Coverage")}
               <CaretDown aria-hidden="true" />
             </summary>

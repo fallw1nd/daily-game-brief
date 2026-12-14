@@ -10,17 +10,49 @@ afterEach(async()=>{await act(async()=>root.unmount());vi.restoreAllMocks();});
 async function render(props: Partial<Parameters<typeof Catchup>[0]> = {}) {
   await act(async () => root.render(
     <StrictMode>
-      <Catchup index={index} english={false} error={false} onRetry={() => {}} onClose={() => {}} {...props} />
+      <Catchup index={index} english={false} error={false} onRetry={() => {}} {...props} />
     </StrictMode>
   ));
   await act(async () => {
     await vi.dynamicImportSettled();
   });
 }
+// The history restore follows the browser's own layout and scroll update.
+async function afterHistoryLayout() {
+  await act(async () => {
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  });
+}
+function topicField() { return document.querySelector<HTMLInputElement>("#cu-topic-search")!; }
+function option(key: string) { return document.querySelector<HTMLElement>(`[role="option"][data-topic="${key}"]`); }
+async function browse() {
+  await act(async () => topicField().focus());
+}
+async function fillTopic(value: string) {
+  await act(async () => {
+    const field = topicField();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+async function key(key: string, init: KeyboardEventInit = {}) {
+  await act(async () => {
+    topicField().dispatchEvent(new KeyboardEvent("keydown", { key, ...init, bubbles: true, cancelable: true }));
+  });
+}
 async function click(text:string) { const b=Array.from(document.querySelectorAll('button')).find(b=>b.textContent===text)!;expect(b).toBeTruthy();await act(async()=>b.click()); }
 it('renders inclusive presets, oldest-first stories, pagination and original anchored links',async()=>{await render();expect(document.querySelector('.cu-range')?.textContent).toContain('2026-10-13 — 2026-10-19 · 15');expect(document.querySelectorAll('.cu-story')).toHaveLength(12);await click('再看 3 条');expect(document.querySelectorAll('.cu-story')).toHaveLength(15);await click('近 30 天');expect(document.querySelector('.cu-range')?.textContent).toContain('2026-09-20 — 2026-10-19 · 16');expect(document.querySelector('.cu-story h3')?.textContent).toBe('Headline 0');expect(document.querySelector('.cu-story a')?.getAttribute('href')).toContain('?view=reading&edition=edition-0#story-0');});
-it('opens a topic dossier without confusing a company for a game and keeps media vs rumor labels',async()=>{await render();const select=document.querySelector('select')!;await act(async()=>{select.value='b';select.dispatchEvent(new Event('change',{bubbles:true}));});expect(document.querySelector('.cu-results-heading h2')?.textContent).toBe('公司乙');expect(document.querySelectorAll('.cu-story')).toHaveLength(7);expect(document.querySelector('.cu-timeline')?.textContent).toContain('媒体报道');await click('全部主题');expect(document.querySelector('.cu-timeline')?.textContent).toContain('传闻 / 未证实');});
-it('validates custom dates and shows honest empty results',async()=>{await render();await click('自定义');const inputs=document.querySelectorAll('input');async function fill(i:number,value:string){await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(inputs[i],value);inputs[i].dispatchEvent(new Event('input',{bubbles:true}));inputs[i].dispatchEvent(new Event('change',{bubbles:true}));});}await fill(0,'2027-01-01');await fill(1,'2027-01-02');expect(document.querySelector('.cu-empty')?.textContent).toContain('不代表没有新消息');await fill(0,'2027-02-01');expect(document.querySelector('.cu-range')?.textContent).toContain('开始不能晚于结束');expect(document.querySelectorAll('.cu-story')).toHaveLength(0);});
+it("opens a topic dossier without confusing a company for a game and keeps media vs rumor labels", async () => {
+  await render();
+  await browse();
+  await act(async () => option("b")!.click());
+  expect(document.querySelector(".cu-results-heading h2")?.textContent).toBe("公司乙");
+  expect(document.querySelectorAll(".cu-story")).toHaveLength(7);
+  expect(document.querySelector(".cu-timeline")?.textContent).toContain("媒体报道");
+  await click("全部主题");
+  expect(document.querySelector(".cu-timeline")?.textContent).toContain("传闻 / 未证实");
+});
+it('validates custom dates and shows honest empty results',async()=>{await render();await click('自定义');const inputs=document.querySelectorAll('input');async function fill(i:number,value:string){await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(inputs[i],value);inputs[i].dispatchEvent(new Event('input',{bubbles:true}));inputs[i].dispatchEvent(new Event('change',{bubbles:true}));});}await fill(0,'2027-01-01');await fill(1,'2027-01-02');expect(document.querySelector('.cu-empty')?.textContent).toContain('所选时段未收录相关报道');await fill(0,'2027-02-01');expect(document.querySelector('.cu-range')?.textContent).toContain('开始不能晚于结束');expect(document.querySelectorAll('.cu-story')).toHaveLength(0);});
 it('fails safely and retries without substituting data',async()=>{const retry=vi.fn();await render({index:undefined,error:true,onRetry:retry});expect(document.querySelector('[role=alert]')?.textContent).toContain('日报仍可正常阅读');await click('重试');expect(retry).toHaveBeenCalledOnce();expect(document.querySelectorAll('.cu-story')).toHaveLength(0);});
 it('supports English coverage and empty index',async()=>{await render({english:true,index:{schemaVersion:1,updatedAt:'',entries:[]}});expect(document.body.textContent).toContain('Coverage');expect(document.body.textContent).toContain('No indexed stories are available');expect(document.body.textContent).not.toContain('Invalid Date');});
 
@@ -28,7 +60,8 @@ it('keeps provisional naming separate from official event evidence', async()=>{ 
 
 it("keeps the live topic view free of snapshot and empty pin prompts", async () => {
   await render();
-  expect(document.querySelector(".cu-back")?.textContent).toBe("回到日报");
+  expect(document.querySelector(".cu-back")).toBeNull();
+  expect(document.querySelector("#cu-title")?.textContent).toBe("主题追踪");
   expect(document.querySelector(".cu-intro")?.textContent).not.toContain("功能预览");
   expect(document.querySelector(".cu-pins")).toBeNull();
 });
@@ -49,20 +82,21 @@ it('restores a linked topic, dates and expanded result count after remount and p
   await act(async () => root.unmount());
   root = createRoot(document.getElementById('root')!);
   await render();
-  expect(document.querySelector('select')?.value).toBe('b');
+  expect(topicField().dataset.topic).toBe('b');
   expect(document.querySelectorAll('.cu-story')).toHaveLength(8);
 });
 
 it('counts topics within the selected dates and shows unknown linked topics honestly', async () => {
   await render();
-  expect(document.querySelector('option[value="b"]')?.textContent).toBe('公司乙 · 7');
+  await browse();
+  expect(option("b")?.textContent).toBe("公司乙7 条记录");
   await click('全部收录');
-  expect(document.querySelector('option[value="b"]')?.textContent).toBe('公司乙 · 8');
+  expect(option("b")?.textContent).toBe("公司乙8 条记录");
   await act(async () => {
     window.history.replaceState(null, '', '?catchup=1&cuTopic=missing');
     window.dispatchEvent(new PopStateEvent('popstate'));
   });
-  expect(document.querySelector('select')?.value).toBe('missing');
+  expect(topicField().dataset.topic).toBe('missing');
   expect(document.querySelector('.cu-results-heading h2')?.textContent).toBe('此主题未收录');
   expect(document.querySelectorAll('.cu-story')).toHaveLength(0);
 });
@@ -109,7 +143,7 @@ it('pins the source-page history entry and restores its scroll after the index l
   await render({ index: undefined });
   expect(scroll).not.toHaveBeenCalled();
   await render();
-  await new Promise(resolve => setTimeout(resolve, 60));
+  await afterHistoryLayout();
   expect(scroll).toHaveBeenCalledWith({ top: 640, behavior: 'instant' });
   expect(document.activeElement).toBe(document.querySelector('.cu-story a'));
   expect(document.querySelectorAll('.cu-story')).toHaveLength(15);
@@ -122,14 +156,16 @@ it.each([false, true])('shows one reviewed GTA VI dossier from an old link while
   const before = structuredClone(gtaIndex);
   window.history.replaceState(null, '', '?catchup=1&cuDays=all&cuTopic=gta-6');
   await render({ english, index: gtaIndex });
-  expect(document.querySelector('select')?.value).toBe('grand-theft-auto-vi');
-  expect(document.querySelector('option[value="gta-6"]')).toBeNull();
+  expect(topicField().dataset.topic).toBe('grand-theft-auto-vi');
+  await browse();
+  expect(option("grand-theft-auto-vi")?.getAttribute("aria-current")).toBe("true");
+  expect(option("gta-6")).toBeNull();
   expect(document.querySelectorAll('.cu-story')).toHaveLength(4);
   expect(document.querySelector('.cu-results-heading h2')?.textContent).toBe(english ? 'Grand Theft Auto VI' : '侠盗猎车手VI');
   expect(document.querySelector('.cu-timeline')?.textContent).toContain(english ? 'Rumor / unconfirmed' : '传闻 / 未证实');
   expect(document.querySelector('.cu-timeline')?.textContent).toContain(english ? 'Media report' : '媒体报道');
   expect(document.querySelector('.cu-coverage')?.textContent).toContain(english ? 'Only reviewed topic aliases are grouped' : '仅合并已经核对的主题别名');
-  const links = [...document.querySelectorAll<HTMLAnchorElement>('.cu-story-links a')];
+  const links = [...document.querySelectorAll<HTMLAnchorElement>('.cu-story h3 a')];
   expect(links).toHaveLength(4);
   links.forEach((link, i) => {
     const url = new URL(link.href);
@@ -146,32 +182,32 @@ it.each([false, true])('shows one reviewed GTA VI dossier from an old link while
 
 it.each([false, true])('searches published Chinese and English topic names without changing selection or dates (English=%s)', async english => {
   await render({english});
-  const search = document.querySelector<HTMLInputElement>('#cu-topic-search')!;
-  const fill = async (value: string) => act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, value);
-    search.dispatchEvent(new Event('input', {bubbles:true}));
-  });
+  await browse();
+  const search = topicField();
   const originalUrl = window.location.href;
-  await fill(' ＧＡＭＥ  a ');
-  expect(document.querySelectorAll('select option')).toHaveLength(2);
-  expect(document.querySelector('option[value="a"]')).not.toBeNull();
+  await fillTopic(" ＧＡＭＥ  a ");
+  expect(document.querySelectorAll('[role="option"]')).toHaveLength(1);
+  expect(option("a")).not.toBeNull();
   expect(window.location.href).toBe(originalUrl);
-  expect(document.querySelectorAll('.cu-story')).toHaveLength(12);
-  const select = document.querySelector('select')!;
-  await act(async () => { select.value='a'; select.dispatchEvent(new Event('change',{bubbles:true})); });
+  expect(document.querySelectorAll(".cu-story")).toHaveLength(12);
+  await act(async () => option("a")!.click());
+  expect(search.value).toBe(english ? "Game A" : "游戏甲");
   const selectedUrl = window.location.href;
-  await fill('公司乙');
-  expect(document.querySelector('option[value="a"]')).not.toBeNull();
-  expect(document.querySelector('option[value="b"]')).not.toBeNull();
-  expect(select.value).toBe('a');
+  await browse();
+  await fillTopic("公司乙");
+  expect(option("a")).toBeNull();
+  expect(option("b")).not.toBeNull();
+  expect(search.dataset.topic).toBe("a");
   expect(window.location.href).toBe(selectedUrl);
-  await fill('not-present');
-  expect(document.querySelector('#cu-topic-matches')?.textContent).toContain('0');
-  expect(select.value).toBe('a');
-  await click(english ? 'Clear search' : '清除搜索');
-  expect(search.value).toBe('');
+  await fillTopic("not-present");
+  expect(document.querySelector("#cu-topic-matches")?.textContent).toContain("0");
+  expect(search.getAttribute("aria-expanded")).toBe("false");
+  expect(search.dataset.topic).toBe("a");
+  await click(english ? "Clear search" : "清除搜索");
+  expect(search.value).toBe("");
   expect(document.activeElement).toBe(search);
-  expect(document.querySelectorAll('select option')).toHaveLength(3);
+  expect(document.querySelectorAll('[role="option"]')).toHaveLength(2);
+  expect(option("a")?.getAttribute("aria-current")).toBe("true");
 });
 
 it("supports an explicit recent-first view, preserving the window and canonical topic through copy and browser history", async () => {
@@ -204,41 +240,48 @@ it("supports an explicit recent-first view, preserving the window and canonical 
 it("moves by keyboard from more stories to the first added headline and from a story to its chosen topic", async () => {
   await render();
   await click("再看 3 条");
-  expect(document.activeElement).toBe(document.querySelectorAll(".cu-story h3")[12]);
+  expect(document.activeElement).toBe(document.querySelectorAll(".cu-story h3 a")[12]);
   const topic = document.querySelectorAll<HTMLButtonElement>(".cu-story-meta button")[12];
   await act(async () => topic.click());
   expect(document.activeElement).toBe(document.getElementById("cu-results-title"));
   expect(document.activeElement?.textContent).toBe(topic.textContent);
-  await click("全部主题");
-  expect(document.activeElement).toBe(document.getElementById("cu-topic-search"));
+  expect(document.querySelector(".cu-filters")?.hasAttribute("open")).toBe(false);
+  const restored = new Promise<void>((resolve) => window.addEventListener("popstate", () => resolve(), { once: true }));
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  await click("返回列表");
+  await act(async () => restored);
+  await afterHistoryLayout();
+  expect(document.querySelectorAll(".cu-story")).toHaveLength(15);
+  expect(document.activeElement).toBe(document.querySelectorAll(".cu-story-meta button")[12]);
 });
 
-it("accepts only an explicit unique match on Enter and respects IME composition", async () => {
+it("moves focus in the popup without committing ambiguous results, and respects native IME", async () => {
   await render();
-  const field = document.querySelector<HTMLInputElement>("#cu-topic-search")!;
-  const key = async (key: string, isComposing = false) => act(async () => {
-    field.dispatchEvent(new KeyboardEvent("keydown", { key, isComposing, bubbles: true, cancelable: true }));
-  });
-  const fill = async (value: string) => act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await fill("a");
+  await browse();
+  const field = topicField();
+  await fillTopic("a");
   await key("Enter");
-  expect(document.activeElement).toBe(document.querySelector("#cu-topic-choice"));
+  expect(document.activeElement).toBe(field);
+  expect(field.getAttribute("aria-activedescendant")).toBe("cu-option-0");
   expect(window.location.search).toBe("?catchup=1");
-  field.focus();
-  await fill("公司乙");
-  await key("Escape", true);
-  await key("Enter", true);
+  await fillTopic("公司乙");
+  await key("Escape", { isComposing: true });
+  await key("Enter", { isComposing: true });
+  await key("Enter", { keyCode: 229 });
+  await act(async () => { field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })); });
+  await key("Enter");
   expect(field.value).toBe("公司乙");
   expect(window.location.search).toBe("?catchup=1");
+  await act(async () => { field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })); });
   await key("Enter");
   expect(document.activeElement?.textContent).toBe("公司乙");
   expect(window.location.search).toContain("cuTopic=b");
-  field.focus();
+  await browse();
+  await fillTopic("game");
   await key("Escape");
-  expect(field.value).toBe("");
+  expect(field.value).toBe("game");
+  await key("Escape");
+  expect(field.value).toBe("公司乙");
   expect(window.location.search).toContain("cuTopic=b");
 });
 
@@ -274,7 +317,7 @@ it("exposes invalid custom dates on deep links and offers the full window for a 
   expect(document.querySelectorAll(".cu-story")).toHaveLength(0);
   await click("查看全部 8 条");
   expect(document.querySelectorAll(".cu-story")).toHaveLength(8);
-  expect(document.querySelector("select")?.value).toBe("b");
+  expect(topicField().dataset.topic).toBe("b");
   expect(document.activeElement?.id).toBe("cu-results-title");
 });
 
@@ -298,7 +341,12 @@ it("preserves the source grade alongside a rumor label when the article belongs 
   const report = { ...index.entries[1], factStatus: "media_report" as const, section: "rumors" as const };
   await render({ index: { ...index, entries: [report] } });
   expect(document.querySelector(".cu-story-meta")?.textContent).toContain("传闻 / 未证实 · 媒体报道");
-  expect(document.querySelector(".cu-note dl > div:nth-child(2) dd")?.textContent).toBe("1");
+  expect(document.querySelector(".cu-note")).toBeNull();
+  expect(document.getElementById("cu-coverage-title")).not.toBeNull();
+  await render({ index: { ...index, entries: [report, { ...index.entries[2], editionId: report.editionId }] } });
+  expect(document.querySelector(".cu-range")?.textContent).toContain("2 条记录");
+  expect(document.querySelector(".cu-note")?.textContent).toContain("来源期数1");
+  expect(document.querySelector(".cu-note")?.textContent).toContain("传闻 / 未证实1");
 });
 
 it("opens the controls when the effective start supplied by the index is later than a linked end date", async () => {
@@ -309,7 +357,7 @@ it("opens the controls when the effective start supplied by the index is later t
   expect(document.querySelector(".cu-range")?.textContent).toContain("开始不能晚于结束");
   await click("全部收录");
   expect(document.querySelectorAll(".cu-story")).toHaveLength(8);
-  expect(document.querySelector("select")?.value).toBe("b");
+  expect(topicField().dataset.topic).toBe("b");
 });
 
 it("does not present an early edition omission as a platform or repeat a provisional headline warning", async () => {
@@ -319,7 +367,227 @@ it("does not present an early edition omission as a platform or repeat a provisi
   expect(document.querySelector(".cu-story-meta")?.textContent).not.toContain("暂译");
   expect(document.querySelector(".cu-story h3")?.textContent).toBe(entry.headline);
   await render({ english: true, index: { ...index, entries: [entry] } });
-  expect(document.querySelector(".cu-story-links small")?.textContent).toBe("NO.001");
+  expect(document.querySelector(".cu-issue")?.textContent).toBe("NO.001");
   await render({ english: true, index: { ...index, entries: [{ ...entry, platforms: ["PC", "PS5"] }] } });
-  expect(document.querySelector(".cu-story-links small")?.textContent).toBe("NO.001 · PC / PS5");
+  expect(document.querySelector(".cu-issue")?.textContent).toBe("NO.001 · PC / PS5");
+});
+
+it("retains pagination on an unchanged filter and refreshes a dated preset", async () => {
+  const original = "?catchup=1&cuDays=all&cuLimit=24";
+  window.history.replaceState({ readerOrigin: "day" }, "", original);
+  await render();
+  await click("全部收录");
+  expect(document.querySelectorAll(".cu-story")).toHaveLength(16);
+  expect(window.location.search).toBe(original);
+  expect(window.history.state).toEqual({ readerOrigin: "day" });
+
+  await act(async () => {
+    window.history.replaceState(null, "", "?catchup=1&cuDays=7&cuTo=2026-09-21&cuLimit=24");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  expect(document.querySelectorAll(".cu-story")).toHaveLength(1);
+  await click("近 7 天");
+  expect(document.querySelector(".cu-range")?.textContent).toContain("2026-10-13 — 2026-10-19");
+  expect(document.querySelectorAll(".cu-story")).toHaveLength(12);
+});
+
+it("resets narrowed options when clearing an explicit topic without adding a history step", async () => {
+  await render();
+  const field = document.querySelector<HTMLInputElement>("#cu-topic-search")!;
+  const push = vi.spyOn(window.history, "pushState");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "公司乙");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+  expect(field.dataset.topic).toBe("b");
+  expect(field.getAttribute("aria-expanded")).toBe("false");
+  await click("全部主题");
+  expect(field.value).toBe("");
+  expect(document.activeElement).toBe(document.querySelector("#cu-results-title"));
+  await browse();
+  expect(document.querySelectorAll('[role="option"]')).toHaveLength(2);
+  expect(push).not.toHaveBeenCalled();
+});
+
+it("saves the reading row and open filters on departure without publishing an uncommitted search", async () => {
+  const departureRef: { current: (() => void) | null } = { current: null };
+  const original = "?catchup=1&cuDays=all&cuTopic=b&cuLimit=24&cuOrder=latest";
+  window.history.replaceState({ readerOrigin: "from-archive" }, "", original);
+  const before = window.scrollY;
+  Object.defineProperty(window, "scrollY", { configurable: true, value: 550 });
+  const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  let top = 200;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.matches(".cu-story:nth-of-type(2)") ? new DOMRect(0, top, 360, 500) : new DOMRect();
+  });
+  try {
+    await render({ departureRef });
+    const details = document.querySelector<HTMLDetailsElement>(".cu-filters")!;
+    await act(async () => {
+      details.open = true;
+      details.dispatchEvent(new Event("toggle"));
+    });
+    const field = document.querySelector<HTMLInputElement>("#cu-topic-search")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "unsent-topic");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    departureRef.current!();
+    const saved = window.history.state;
+    expect(saved.catchupPosition).toMatchObject({ search: original, open: true, top: 200, target: "article" });
+    expect(saved.readerOrigin).toBe("from-archive");
+    expect(JSON.stringify(saved)).not.toContain("unsent-topic");
+    expect(window.location.search).toBe(original);
+    await act(async () => root.render(null));
+    expect(departureRef.current).toBeNull();
+    top = 250;
+    await render({ departureRef });
+    await afterHistoryLayout();
+    expect(document.querySelector<HTMLDetailsElement>(".cu-filters")?.open).toBe(true);
+    expect(document.querySelector<HTMLInputElement>("#cu-topic-search")?.value).toBe("unsent-topic");
+    expect(scroll).toHaveBeenCalledWith({ top: 600, behavior: "instant" });
+  } finally {
+    Object.defineProperty(window, "scrollY", { configurable: true, value: before });
+  }
+});
+
+it("opens an in-page report only after recording the original link and bypasses modified visits", async () => {
+  const onRead = vi.fn((event: React.MouseEvent<HTMLAnchorElement>) => {
+    expect(window.history.state.catchupPosition.href).toBe(event.currentTarget.href);
+    event.preventDefault();
+  });
+  await render({ onRead });
+  const link = document.querySelector<HTMLAnchorElement>(".cu-story a")!;
+  const href = link.href;
+  expect(link.getAttribute("aria-haspopup")).toBe("dialog");
+  expect(link.textContent).toBe(index.entries.find((entry) => "#" + entry.entryId === link.hash)?.headline);
+  expect(link.getAttribute("aria-label")).toContain("报道与来源");
+  expect(link.closest(".cu-story")?.querySelectorAll("a")).toHaveLength(1);
+  expect(link.closest("h3")).toBeTruthy();
+  for (const init of [{ ctrlKey: true }, { metaKey: true }, { button: 1 }, { shiftKey: true }, { altKey: true }]) {
+    document.addEventListener("click", event => event.preventDefault(), { once: true });
+    await act(async () => { link.dispatchEvent(new MouseEvent("click", { ...init, bubbles: true, cancelable: true })); });
+  }
+  expect(onRead).not.toHaveBeenCalled();
+  await act(async () => link.click());
+  expect(onRead).toHaveBeenCalledOnce();
+  expect(link.href).toBe(href);
+});
+
+it("increments the daily reader return depth only for a deliberate list-to-topic visit", async () => {
+  const origin = { depth: 1, url: "?q=Steam#archive" };
+  window.history.replaceState({ readerOrigin: origin }, "", "?catchup=1");
+  await render();
+  await click("近 30 天");
+  expect(window.history.state.readerOrigin).toEqual(origin);
+  await act(async () => document.querySelector<HTMLButtonElement>(".cu-story-meta button")!.click());
+  expect(window.history.state.readerOrigin).toEqual({ ...origin, depth: 2 });
+  expect(window.history.state.catchupPosition.returnToList).toBe(true);
+  await click("全部收录");
+  expect(window.history.state.readerOrigin.depth).toBe(2);
+});
+
+it.each([false, true])("browses the full library in one bounded editable combobox (English=%s)", async english => {
+  const entries = Array.from({ length: 1011 }, (_, i) => ({
+    ...index.entries[1],
+    titleKey: `topic-${i}`,
+    entryId: `article-${i}`,
+    titleEn: `Topic ${i}`,
+    titleZhCn: `主题 ${i}`,
+  }));
+  await render({ english, index: { ...index, entries } });
+  const field = topicField();
+  const selected = () => document.getElementById(field.getAttribute("aria-activedescendant") ?? "");
+  const list = document.getElementById(field.getAttribute("aria-controls")!)!;
+  expect(field.role).toBe("combobox");
+  expect(document.querySelector(".cu select")).toBeNull();
+  expect(list.role).toBe("listbox");
+  expect(list.hidden).toBe(true);
+  expect(list.children).toHaveLength(0);
+  await browse();
+  expect(field.getAttribute("aria-expanded")).toBe("true");
+  expect(field.getAttribute("aria-autocomplete")).toBe("list");
+  expect(list.children.length).toBeLessThanOrEqual(64);
+  expect(list.firstElementChild?.getAttribute("aria-setsize")).toBe("1011");
+  expect(selected()).toBeNull();
+  await key("ArrowUp");
+  expect(selected()?.getAttribute("aria-posinset")).toBe("1011");
+  expect(selected()?.getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(field);
+  expect(list.children).toHaveLength(64);
+  await key("ArrowUp");
+  expect(selected()?.getAttribute("aria-posinset")).toBe("1010");
+  await key("ArrowLeft");
+  expect(selected()).toBeNull();
+  await key("ArrowDown");
+  expect(selected()?.getAttribute("aria-posinset")).toBe("1");
+  await key("ArrowDown");
+  const choice = selected()!.dataset.topic;
+  expect(selected()?.getAttribute("aria-posinset")).toBe("2");
+  expect(window.location.search).toBe("?catchup=1");
+  await key("Enter");
+  expect(field.dataset.topic).toBe(choice);
+  expect(new URLSearchParams(window.location.search).get("cuTopic")).toBe(choice);
+  expect(list.hidden).toBe(true);
+  expect(list.children).toHaveLength(0);
+  expect(document.activeElement).toBe(document.querySelector("#cu-results-title"));
+});
+
+it("preserves a draft on blur, cancels a zero-match search in one Escape and never chooses on Tab", async () => {
+  await render();
+  const field = topicField();
+  const button = document.querySelector<HTMLButtonElement>(".cu-query button")!;
+  await act(async () => button.click());
+  expect(document.activeElement).toBe(field);
+  expect(field.getAttribute("aria-expanded")).toBe("true");
+  await fillTopic("game");
+  await key("ArrowDown");
+  await key("Tab");
+  await act(async () => field.blur());
+  expect(field.getAttribute("aria-expanded")).toBe("false");
+  expect(field.hasAttribute("aria-activedescendant")).toBe(false);
+  expect(field.value).toBe("game");
+  await browse();
+  expect(option("a")).not.toBeNull();
+  await fillTopic("no-match");
+  await key("Enter");
+  expect(field.getAttribute("aria-expanded")).toBe("false");
+  await key("Escape");
+  expect(field.value).toBe("");
+  expect(window.location.search).toBe("?catchup=1");
+});
+
+it("distinguishes identical labels using their own archived headlines without grouping them", async () => {
+  const entries = [
+    { ...index.entries[0], titleKey: "other", headline: "先前的另一款" },
+    { ...index.entries[0], titleKey: "unrelated", headline: "同名但无关" },
+    { ...index.entries[2], titleKey: "other", headline: "另一款的新报道" },
+    index.entries[1],
+  ];
+  await render({ index: { ...index, entries } });
+  await browse();
+  expect(option("other")?.querySelector("time")?.dateTime).toBe(entries[2].date);
+  expect(option("other")?.textContent).toContain("另一款的新报道");
+  expect(option("unrelated")?.textContent).toContain("同名但无关");
+  expect(option("a")?.querySelector("time")).toBeNull();
+  await act(async () => option("unrelated")!.click());
+  expect(new URLSearchParams(window.location.search).get("cuTopic")).toBe("unrelated");
+  expect(document.querySelectorAll(".cu-story")).toHaveLength(0);
+});
+
+it("reselecting a current topic from the picker dismisses it without losing an expanded list", async () => {
+  const original = "?catchup=1&cuDays=all&cuTopic=a&cuLimit=24";
+  window.history.replaceState(null, "", original);
+  await render({ index: { ...index, entries: index.entries.map(entry => ({ ...entry, titleKey: "a" })) } });
+  await browse();
+  await fillTopic("Game A");
+  await key("Enter");
+  expect(window.location.search).toBe(original);
+  expect(topicField().getAttribute("aria-expanded")).toBe("false");
+  expect(topicField().value).toBe(document.getElementById("cu-results-title")?.textContent);
+  expect(document.querySelectorAll(".cu-story")).toHaveLength(16);
+  expect(document.activeElement).toBe(document.querySelector("#cu-results-title"));
 });

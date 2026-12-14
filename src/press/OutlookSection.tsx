@@ -2,12 +2,16 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { ArrowLeft, ArrowRight, ArrowUpRight, CaretDown, CaretRight } from "@phosphor-icons/react";
 import { Photo } from "../components/ReadingPhoto";
 import { readingStatus } from "../lib/reading";
+import { readingRowShift } from "../lib/reader-location";
 import { sameYear, shiftDay } from "../lib/calendar-dates";
-import { weeklyHref } from "../lib/weekly-location";
+import { weeklyHref, withArchiveFilters } from "../lib/weekly-location";
+import { imageReference, sourceLabel } from "../weekly/credit";
+import type { ImageAsset } from "../types";
 import {
   useOutlook,
   outlookDate,
   type Forecast,
+  type Outlook,
   type OutlookPanel,
   type OutlookReader,
   type OutlookReview,
@@ -57,7 +61,7 @@ function SourceStatus({ row }: { row: OutlookSource }) {
 
 type Open = (ref: string, trigger: HTMLButtonElement) => void;
 
-function Citations({ sources, refs, open }: { sources: Sources; refs: string[]; open: Open }) {
+function Citations({ sources, refs, open, imageRef }: { sources: Sources; refs: string[]; open: Open; imageRef?: string }) {
   return (
     <ul className="o-citations">
       {[...new Set(refs)].map((id) => {
@@ -69,6 +73,7 @@ function Citations({ sources, refs, open }: { sources: Sources; refs: string[]; 
                 <time dateTime={row.day}>{row.day.replaceAll("-", ".")}</time>
                 {row.links[0]?.label}
                 <SourceStatus row={row} />
+                {id === imageRef && <span>图源</span>}
               </span>
               <strong>
                 <Headline text={row.headline} />
@@ -82,7 +87,20 @@ function Citations({ sources, refs, open }: { sources: Sources; refs: string[]; 
   );
 }
 
-function SourceReader({ item, close }: { item: OutlookSource; close: () => void }) {
+type OpenOriginal = React.MouseEventHandler<HTMLAnchorElement>;
+
+function SourceReader({
+  item,
+  close,
+  image,
+  onOpenStory,
+}: {
+  item: OutlookSource;
+  close: () => void;
+  image?: ImageAsset;
+  onOpenStory?: OpenOriginal;
+}) {
+  const href = withArchiveFilters(item.href, new URLSearchParams(window.location.search));
   return (
     <Sheet title={<span>报道依据　{item.day.replaceAll("-", ".")}</span>} label={item.headline} english={false} onDismiss={close}>
       <div className="r-sheet-body" role="region" tabIndex={0} aria-label="报道内容">
@@ -97,14 +115,14 @@ function SourceReader({ item, close }: { item: OutlookSource; close: () => void 
           <div className="o-source-links">
             {item.links.map((link, i) => (
               <a key={link.url + i} href={link.url} target="_blank" rel="noreferrer">
-                {link.label}
+                {sourceLabel(link, image)}
                 <ArrowUpRight />
               </a>
             ))}
           </div>
-          <a className="o-original" href={item.href} target="_blank" rel="noreferrer">
+          <a className="o-original" href={href} onClick={onOpenStory} aria-haspopup={onOpenStory ? "dialog" : undefined}>
             打开原期报道
-            <ArrowUpRight />
+            <ArrowRight />
           </a>
         </div>
       </div>
@@ -157,52 +175,77 @@ function Reasons({ forecast, until }: { forecast: Forecast; until?: string }) {
   );
 }
 
-function Review({ review, open, href }: { review: OutlookReview; open: Open; href: (end: string) => string }) {
-  if (!review.results.length && !review.followups.length) return <p className="o-empty">这周暂无可回看的内容。</p>;
+function Review({
+  review,
+  story,
+  open,
+  href,
+}: {
+  review: OutlookReview;
+  story: Outlook;
+  open: Open;
+  href: (end: string) => string;
+}) {
   return (
     <>
-      {review.results.map(({ key, status, check, end, until, forecast }) => (
-        <article key={key}>
-          <header>
-            <strong data-outcome={check?.verdict ?? status}>
-              {check?.verdict ?? (status === "pending" ? "观察期内" : "待核查")}
-            </strong>
-            <span>
-              <time dateTime={end}>{stamp(end, review.end)}</time> 提出
-            </span>
-            <span>
-              观察至 <time dateTime={until}>{stamp(until, review.end)}</time>
-            </span>
-          </header>
-          <h4>
-            <Headline text={forecast.subject} />
-          </h4>
-          <p>{forecast.claim}</p>
-          {check && <p>{check.reason}</p>}
-          {check?.quote && <blockquote>{check.quote}</blockquote>}
-          <Disclosure label="核验依据" subject={forecast.subject}>
-            {check && check.refs.length > 0 && (
+      {review.results.map(({ key, status, check, end, until, forecast }) => {
+        const onPage = !check && end === story.end && forecast.id === story.prediction?.id;
+        const original = (
+          <a
+            className="o-weekly-link"
+            href={href(end) + "#" + forecast.id}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={"原期预测 · " + forecast.subject}
+          >
+            原期预测
+            <ArrowUpRight />
+          </a>
+        );
+        return (
+          <article key={key}>
+            <header>
+              <strong data-outcome={check?.verdict ?? status}>
+                {check?.verdict ?? (status === "pending" ? "观察期内" : "待核查")}
+              </strong>
+              <span>
+                <time dateTime={end}>{stamp(end, review.end)}</time> 提出
+              </span>
+              <span>
+                观察至{" "}
+                <time dateTime={until + "T10:10:00+08:00"}>
+                  {stamp(until, review.end)}
+                  {onPage && " 10:10（北京）"}
+                </time>
+              </span>
+            </header>
+            <h4>
+              <Headline text={forecast.subject} />
+            </h4>
+            {onPage ? (
+              original
+            ) : (
               <>
-                <h5>核查报道</h5>
-                <Citations sources={review.sources} refs={check.refs} open={open} />
-                <h5>原预测</h5>
+                <p>{forecast.claim}</p>
+                {check && <p>{check.reason}</p>}
+                {check?.quote && <blockquote>{check.quote}</blockquote>}
+                <Disclosure label="核验依据" subject={forecast.subject}>
+                  {check && check.refs.length > 0 && (
+                    <>
+                      <h5>核查报道</h5>
+                      <Citations sources={review.sources} refs={check.refs} open={open} />
+                      <h5>原预测</h5>
+                    </>
+                  )}
+                  <Reasons forecast={forecast} until={until} />
+                  <Citations sources={review.sources} refs={forecast.refs} open={open} />
+                  {original}
+                </Disclosure>
               </>
             )}
-            <Reasons forecast={forecast} until={until} />
-            <Citations sources={review.sources} refs={forecast.refs} open={open} />
-            <a
-              className="o-weekly-link"
-              href={href(end) + "#" + forecast.id}
-              target="_blank"
-              rel="noreferrer"
-              aria-label={"原期预测 · " + forecast.subject}
-            >
-              原期预测
-              <ArrowUpRight />
-            </a>
-          </Disclosure>
-        </article>
-      ))}
+          </article>
+        );
+      })}
       {review.followups.map(({ previousEnd, end, original, update }) => (
         <article key={previousEnd + end}>
           <header>
@@ -217,11 +260,15 @@ function Review({ review, open, href }: { review: OutlookReview; open: Open; hre
           </h4>
           <p>{update.body}</p>
           {update.unknown && <p>{update.unknown}</p>}
-          <Disclosure label="前情与来源" subject={update.title}>
+          <Disclosure label={previousEnd === story.end ? "后续来源" : "前情与来源"} subject={update.title}>
             <Citations sources={review.sources} refs={update.refs} open={open} />
-            <h5>{original.title}</h5>
-            <p>{original.body}</p>
-            <Citations sources={review.sources} refs={original.refs} open={open} />
+            {previousEnd !== story.end && (
+              <>
+                <h5>{original.title}</h5>
+                <p>{original.body}</p>
+                <Citations sources={review.sources} refs={original.refs} open={open} />
+              </>
+            )}
           </Disclosure>
         </article>
       ))}
@@ -253,7 +300,11 @@ function currentCitation(): CitationEntry | null {
     : null;
 }
 
-function useCitationHistory(o: ReturnType<typeof useOutlook>, section: React.RefObject<HTMLElement | null>, initial: CitationEntry | null) {
+function useCitationHistory(
+  o: ReturnType<typeof useOutlook>,
+  section: React.RefObject<HTMLElement | null>,
+  initial: CitationEntry | null
+) {
   const reader = useRef(o);
   const trigger = useRef<{ button: HTMLButtonElement; top?: number; url: string } | null>(null);
   const closing = useRef(false);
@@ -280,12 +331,10 @@ function useCitationHistory(o: ReturnType<typeof useOutlook>, section: React.Ref
         if (!button.isConnected || reader.current.source || button.closest("[hidden]")) return;
         button.focus({ preventScroll: true });
         const rect = button.getBoundingClientRect();
-        const minimum = parseFloat(getComputedStyle(button).scrollMarginTop) || 0;
         if (typeof top === "number" && Number.isFinite(top) && rect.height > 0) {
-          const desired = Math.max(minimum, Math.min(top, window.innerHeight - rect.height));
-          const delta = rect.top - desired;
+          const delta = readingRowShift(button, top, rect);
           if (Math.abs(delta) > 1) window.scrollBy({ top: delta, behavior: "instant" });
-        } else if (rect.top < minimum || rect.bottom > window.innerHeight) {
+        } else if (Math.abs(readingRowShift(button, rect.top, rect)) > 1) {
           button.scrollIntoView?.({ block: "center", behavior: "instant" });
         }
       });
@@ -324,7 +373,14 @@ function useCitationHistory(o: ReturnType<typeof useOutlook>, section: React.Ref
     const host = pending.schedule || !pending.panel ? ".o-schedule" : "#o-" + pending.panel;
     const buttons = section.current!.querySelectorAll<HTMLButtonElement>(host + " [data-citation]");
     const indexed = buttons[pending.index ?? -1];
-    const button = indexed?.dataset?.citation === pending.id ? indexed : [...buttons].find((el) => el.dataset.citation === pending.id);
+    const button =
+      indexed?.dataset?.citation === pending.id ? indexed : [...buttons].find((el) => el.dataset.citation === pending.id);
+    // Entries saved before the main story's evidence was consolidated may
+    // still point at its former duplicate inside the review panel.
+    if (!button && inReview && Object.hasOwn(o.story.sources, pending.id)) {
+      restore({ ...pending, panel: "sources", index: undefined });
+      return;
+    }
     if (!button || !o.openSource(pending.id, inReview)) return cancelRestore();
     trigger.current = { button, top: pending.top, url: window.location.href };
     const detail = button.closest("details");
@@ -339,7 +395,14 @@ function useCitationHistory(o: ReturnType<typeof useOutlook>, section: React.Ref
     const buttons = button.closest(".o-panel, .o-schedule")!.querySelectorAll("[data-citation]");
     cancelRestore();
     trigger.current = { button, top, url: window.location.href };
-    const outlookCitation: CitationEntry = { id, end: o.story!.end, panel: o.panel, schedule, top, index: [...buttons].indexOf(button) };
+    const outlookCitation: CitationEntry = {
+      id,
+      end: o.story!.end,
+      panel: o.panel,
+      schedule,
+      top,
+      index: [...buttons].indexOf(button),
+    };
     window.history.pushState({ ...window.history.state, outlookCitation }, "");
   };
 
@@ -355,7 +418,14 @@ function useCitationHistory(o: ReturnType<typeof useOutlook>, section: React.Ref
   return { open, dismiss, cancelRestore };
 }
 
-export function OutlookSection({ english, reader }: { english: boolean; reader?: OutlookReader }) {
+interface OutlookProps {
+  english: boolean;
+  reader?: OutlookReader;
+  onWeekChange?: (day: string | undefined) => void;
+  onOpenStory?: OpenOriginal;
+}
+
+export function OutlookSection({ english, reader, onWeekChange, onOpenStory }: OutlookProps) {
   const section = useRef<HTMLElement>(null);
   // A restored source is an explicit request even if the reader opened it
   // after scrolling from a URL with no outlook fragment.
@@ -363,10 +433,23 @@ export function OutlookSection({ english, reader }: { english: boolean; reader?:
   const [near, setNear] = useState(restored !== null);
   const o = useOutlook({ enabled: near, reader, initialWeek: restored?.end });
   const { story, status, dates, end, panel, review } = o;
+  useEffect(() => {
+    onWeekChange?.(o.pinnedWeek);
+  }, [onWeekChange, o.pinnedWeek]);
   const position = end ? dates.indexOf(end) : -1;
   const selected = position !== -1 && end ? end : "";
+  const imageRef = story && imageReference(story.lead.image, story.lead.refs, story.sources);
   const { open, dismiss, cancelRestore } = useCitationHistory(o, section, restored);
+  const openOriginal: OpenOriginal = (event) => {
+    if (event.defaultPrevented) return;
+    onOpenStory?.(event);
+    // Only unmount this sheet if the reader took over the link. Its history
+    // entry restores the citation on Back, independent of the story's URL.
+    if (event.defaultPrevented) o.close();
+  };
   const selector = useRef<HTMLSelectElement>(null);
+  const [emptyReview, setEmptyReview] = useState<string>();
+  const waitingAt = useRef<number | null>(null);
   const choose = english ? "Select week" : "选择周次";
   function href(date: string) {
     const params = new URLSearchParams(window.location.search);
@@ -403,15 +486,38 @@ export function OutlookSection({ english, reader }: { english: boolean; reader?:
     // to be disabled, or the missing-week action is about to disappear.
     if (!next || next === dates[0] || next === dates.at(-1)) selector.current?.focus({ preventScroll: true });
   }
-  function toggle(next: OutlookPanel, button: HTMLButtonElement) {
-    cancelRestore();
-    o.toggle(next);
-    if (panel === next) return;
+  function reveal(button: HTMLButtonElement) {
     const tools = button.parentElement!;
     const available = window.innerHeight - tools.getBoundingClientRect().bottom;
     if (available < Math.min(window.innerHeight * 0.35, 230)) tools.scrollIntoView?.({ block: "start", behavior: behavior() });
   }
+  function toggle(next: OutlookPanel, button: HTMLButtonElement) {
+    cancelRestore();
+    o.toggle(next);
+    waitingAt.current = null;
+    if (panel === next) return;
+    if (next === "review") waitingAt.current = window.scrollY;
+    else reveal(button);
+  }
   const panelTrigger = (name: OutlookPanel) => section.current?.querySelector<HTMLButtonElement>("#o-" + name + "-toggle");
+  // The adjacent week is read only on demand. An empty response should
+  // neither scroll away from the story nor invite another identical request.
+  useLayoutEffect(() => {
+    if (panel !== "review" || !story) {
+      waitingAt.current = null;
+      return;
+    }
+    if (review.status === "loading" || o.source) return;
+    const button = panelTrigger("review");
+    if (review.data && !review.data.results.length && !review.data.followups.length) {
+      if (button === document.activeElement) panelTrigger("sources")?.focus({ preventScroll: true });
+      setEmptyReview(story.end);
+      o.close();
+    } else if (button && waitingAt.current === window.scrollY) {
+      reveal(button);
+    }
+    waitingAt.current = null;
+  }, [panel, story, review.status, o.source]);
   const hasDate = outlookDate(window.location.hash) !== null;
   return (
     <section className="r-outlook" id="outlook" ref={section} tabIndex={-1} aria-labelledby="o-title" data-state={status}>
@@ -452,7 +558,7 @@ export function OutlookSection({ english, reader }: { english: boolean; reader?:
               className="r-icon"
               aria-label={english ? "Next week" : "下一周"}
               disabled={position < 1}
-              onClick={() => select(position === 1 ? undefined : dates[position - 1])}
+              onClick={() => select(dates[position - 1])}
             >
               <ArrowRight />
             </button>
@@ -561,28 +667,39 @@ export function OutlookSection({ english, reader }: { english: boolean; reader?:
                 依据与来源
                 <CaretDown />
               </button>
-              <button
-                id="o-review-toggle"
-                aria-expanded={panel === "review"}
-                aria-controls="o-review"
-                onClick={(e) => toggle("review", e.currentTarget)}
-              >
-                回看
-                <CaretDown />
-              </button>
+              {emptyReview === story.end ? (
+                <span role="status" id="o-review-toggle">
+                  暂无回看
+                </span>
+              ) : (
+                <button
+                  id="o-review-toggle"
+                  aria-expanded={panel === "review"}
+                  aria-controls="o-review"
+                  onClick={(e) => toggle("review", e.currentTarget)}
+                >
+                  回看
+                  <CaretDown />
+                </button>
+              )}
             </div>
             <div id="o-sources" aria-labelledby="o-sources-toggle" role="region" className="o-panel" hidden={panel !== "sources"}>
               {panel === "sources" && (
                 <>
                   {story.prediction && <Reasons forecast={story.prediction} />}
-                  <Citations refs={Object.keys(story.sources)} sources={story.sources} open={open} />
+                  <Citations
+                    refs={Object.keys(story.sources)}
+                    sources={story.sources}
+                    open={open}
+                    imageRef={imageRef ?? undefined}
+                  />
                   <div className="o-credit">
                     <span>{story.mode === "extract" ? "日报摘编" : story.mode === "editorial" ? "AI 辅助编选" : "AI 编辑"}</span>
                     <a className="o-weekly-link" href={href(story.end)} target="_blank" rel="noreferrer">
                       完整周刊
                       <ArrowUpRight />
                     </a>
-                    {story.lead.image && (
+                    {story.lead.image && !imageRef && (
                       <a href={story.lead.image.sourceUrl} target="_blank" rel="noreferrer">
                         图源 · {story.lead.image.credit}
                         <ArrowUpRight />
@@ -595,7 +712,7 @@ export function OutlookSection({ english, reader }: { english: boolean; reader?:
             <div id="o-review" aria-labelledby="o-review-toggle" role="region" className="o-panel" hidden={panel !== "review"}>
               {panel === "review" &&
                 (review.data ? (
-                  <Review review={review.data} open={open} href={href} />
+                  <Review review={review.data} story={story} open={open} href={href} />
                 ) : review.status === "error" ? (
                   <Retry
                     message="回看暂时无法读取。"
@@ -610,7 +727,14 @@ export function OutlookSection({ english, reader }: { english: boolean; reader?:
                   </p>
                 ))}
             </div>
-            {o.source && <SourceReader item={o.source} close={dismiss} />}
+            {o.source && (
+              <SourceReader
+                item={o.source}
+                close={dismiss}
+                image={o.source.ref === imageRef ? story.lead.image : undefined}
+                onOpenStory={onOpenStory && openOriginal}
+              />
+            )}
           </div>
         )}
       </div>
