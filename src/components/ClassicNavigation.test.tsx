@@ -286,8 +286,31 @@ describe("classic reader shell", () => {
     expect(calls("latest.json")).toBe(0);
     expect(calls(published.id + ".json")).toBe(1);
     expect(calls("search-index.json")).toBe(0);
-    await act(async () => get("input[type=search]").focus());
+    const field = get("input[type=search]");
+    await act(async () => field.focus());
+    expect(calls("search-index.json")).toBe(0);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "steam");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
     expect(calls("search-index.json")).toBe(1);
+  });
+
+  it("waits for committed text before starting classic search", async () => {
+    await mount(<App />);
+    const field = document.querySelector<HTMLInputElement>("input[type=search]")!;
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      set.call(field, "you");
+      field.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
+    });
+    expect(calls("search-index.json")).toBe(0);
+    await act(async () => {
+      set.call(field, "游戏");
+      field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "游戏" }));
+    });
+    expect(calls("search-index.json")).toBe(1);
+    expect(field.value).toBe("游戏");
   });
 
   it("labels the offline example at home, with no false empty catalogue", async () => {

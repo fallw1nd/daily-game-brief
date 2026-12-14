@@ -3,7 +3,6 @@ import { sameYear } from "./lib/calendar-dates";
 import { editionsNewestFirst } from "./lib/edition-order";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, CaretDown } from "@phosphor-icons/react";
-import { needsArchiveIndex } from "./lib/archive-lookup";
 import { useArchiveData } from "./lib/useArchiveData";
 import { readEdition, type EnglishCatalogue } from "./lib/reader-edition";
 import { fragment, primaryClick, releaseAnchor } from "./lib/reader-location";
@@ -52,7 +51,8 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
       injected: Boolean(initialEdition),
       initialManifest,
       initialSearchIndex,
-      searchOnOpen: catchupOpen || needsArchiveIndex(location.searchParams.get("q")),
+      searchOnOpen: catchupOpen,
+      archiveQuery: location.searchParams.get("q"),
     });
   const [englishCatalogue, setEnglishCatalogue] = useState<EnglishCatalogue>();
   const englishIndex = englishCatalogue?.index;
@@ -86,7 +86,6 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
   }, [catchupOpen, focusSearch]);
 
   function openSearch() {
-    requestSearch();
     if (catchupOpen) {
       searchPending.current = true;
       topics.leave("archive");

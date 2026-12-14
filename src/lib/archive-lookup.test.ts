@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { archiveEditionQuery, needsArchiveIndex } from "./archive-lookup";
+import { archiveEditionQuery, archiveIndexIntent } from "./archive-lookup";
 import { normalizeArchiveText } from "./brief";
 
 it("accepts explicit issue labels and the formats printed in the masthead and archive", () => {
@@ -20,8 +20,12 @@ it("leaves ambiguous terms, numbers, game names and incomplete dates in full-tex
 
 it("skips heavy index requests for empty, issue and date permalinks only", () => {
   for (const query of [null, " ", "　", " ＮＯ．０１８ ", " #018", "２０２６.８.２９", "第 18 期"]) {
-    expect(needsArchiveIndex(query)).toBe(false);
+    expect(archiveIndexIntent(query)).toBe("skip");
   }
-  expect(needsArchiveIndex("007")).toBe(true);
-  expect(needsArchiveIndex(" Steam ")).toBe(true);
+  for (const prefix of ["2", "2042", "007", "2026-0", "2026/08/", "2026年8月2", "#", "第 18", "Ｎｏ．"]) {
+    expect(archiveIndexIntent(prefix)).toBe("pause");
+  }
+  for (const term of [" Steam ", "24 Killers", "No Man's Sky", "第八日", "2026 年的游戏"]) {
+    expect(archiveIndexIntent(term)).toBe("load");
+  }
 });

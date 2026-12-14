@@ -12,8 +12,12 @@ export function archiveEditionQuery(term: string): string | number | undefined {
   if (chinese) return [chinese[1], chinese[2].padStart(2, "0"), chinese[3].padStart(2, "0")].join("-");
 }
 
-// A date/issue permalink can open entirely from the manifest on the reading page.
-export function needsArchiveIndex(query: string | null): boolean {
+// A complete issue or date can be resolved locally. While a possible date
+// or issue is being typed, let the next character arrive before downloading
+// the index. A pause or Enter still searches numeric game titles normally.
+export function archiveIndexIntent(query?: string | null) {
   const term = normalizeArchiveText(query ?? "").trim();
-  return Boolean(term) && archiveEditionQuery(term) === undefined;
+  if (!term || archiveEditionQuery(term) !== undefined) return "skip";
+  if (/^(?:\d{1,4}(?:[-./年]\d{0,2}(?:[-./月]\d{0,2})?)?|#|第\s*\d*|n(?:o\.?)?)$/i.test(term)) return "pause";
+  return "load";
 }

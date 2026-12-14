@@ -365,8 +365,10 @@ export function ReadingArchive({
               clearSearch();
             } else if (event.key === "Enter" && term) {
               event.preventDefault();
-              if (loading) pendingEnter.current = search;
-              else if (failed) retry();
+              if (loading) {
+                pendingEnter.current = search;
+                if (searching) requestSearch();
+              } else if (failed) retry();
               else if (count) focusRow(0);
               else ref.current?.querySelector<HTMLButtonElement>(".r-archive-action")?.focus();
             }
@@ -374,14 +376,12 @@ export function ReadingArchive({
           onBlur={() => {
             pendingEnter.current = null;
           }}
-          onFocus={requestSearch}
           onCompositionStart={(event) => {
             pendingEnter.current = null;
             setDraft(event.currentTarget.value);
           }}
           onCompositionEnd={(event) => commitQuery(event.currentTarget.value)}
           onChange={(event) => {
-            requestSearch();
             if (draft !== null || (event.nativeEvent as InputEvent).isComposing) setDraft(event.target.value);
             else commitQuery(event.target.value);
           }}

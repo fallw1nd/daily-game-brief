@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { archiveIndexIntent } from "./archive-lookup";
 import { loadBriefManifest, loadSearchIndex } from "../data/briefLoader";
 import { loadEnglishSearchIndex } from "../data/englishLoader";
 import type { BriefManifest, BriefSearchIndex } from "../types";
@@ -9,6 +10,7 @@ interface Options {
   initialManifest?: BriefManifest | null;
   initialSearchIndex?: BriefSearchIndex | null;
   searchOnOpen?: boolean;
+  archiveQuery?: string | null;
 }
 
 // The catalogue and the much larger search index are optional. A failure or
@@ -19,6 +21,7 @@ export function useArchiveData({
   initialManifest,
   initialSearchIndex,
   searchOnOpen = false,
+  archiveQuery,
 }: Options) {
   const archiveRef = useRef<HTMLElement>(null);
   const [manifest, setManifest] = useState(initialManifest ?? undefined);
@@ -29,7 +32,12 @@ export function useArchiveData({
   const language = english ? "en" : "zh";
   const [requested, setRequested] = useState<"en" | "zh">();
   const requestSearch = useCallback(() => setRequested(language), [language]);
-  const searchRequested = searchOnOpen || requested === language;
+  // Classic search manages its own field. In the daily reader an empty or
+  // complete edition query takes precedence over an earlier Enter or retry.
+  const query = archiveQuery === undefined ? "manual" : archiveIndexIntent(archiveQuery);
+  const intent = searchOnOpen || (requested === language && query !== "skip") ? "load" : query;
+  // Ordinary typing must never restart a pending download on each keystroke.
+  const prefix = intent === "pause" ? archiveQuery : undefined;
   // A Chinese source in the English Outlook can open Chinese coverage.
   // Keep the reader's original search intact throughout this round trip.
   const [indexes, setIndexes] = useState<Partial<Record<"zh" | "en", BriefSearchIndex | null>>>({});
@@ -52,10 +60,16 @@ export function useArchiveData({
     return () => controller.abort();
   }, [injected, initialManifest, manifestRetry]);
 
-  // Browsing editions only needs the manifest. Fetch full text on search
-  // intent, an existing query or a topic visit, even without IntersectionObserver.
   useEffect(() => {
-    if (result !== undefined || !searchRequested) return;
+    if (result !== undefined || intent === "manual") return;
+    if (intent === "skip") {
+      setRequested(undefined);
+      return;
+    }
+    if (prefix) {
+      const timer = window.setTimeout(requestSearch, 400);
+      return () => window.clearTimeout(timer);
+    }
     const controller = new AbortController();
     const load = language === "en" ? loadEnglishSearchIndex : loadSearchIndex;
     const finish = (value: BriefSearchIndex | null) => {
@@ -63,7 +77,7 @@ export function useArchiveData({
     };
     void load(controller.signal).then(finish, () => finish(null));
     return () => controller.abort();
-  }, [language, result, searchRequested]);
+  }, [language, result, intent, prefix, requestSearch]);
 
   return {
     archiveRef,
