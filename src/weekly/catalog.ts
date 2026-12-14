@@ -2,6 +2,8 @@ import type { FactStatus, ImageAsset } from "../types";
 
 export interface WeeklySource {
   editionId: string;
+  /** Canonical news-trail key. Older exports may only have a citation ID. */
+  topic?: string;
   day: string;
   headline: string;
   excerpt?: string;
@@ -69,6 +71,7 @@ function assertIssue(issue: WeeklyIssue, end: string, trial: boolean) {
     return refs.map(ref => {
       const s = issue.sources[ref];
       if (!validId(ref) || !Object.hasOwn(issue.sources, ref) || !validId(s.editionId) || !validDay(s.day) || s.day > end ||
+          (s.topic !== undefined && !copy(s.topic)) ||
           !copy(s.headline) || (s.excerpt !== undefined && !copy(s.excerpt)) || typeof s.rumor !== "boolean" ||
           s.rumor !== (s.grade === "unconfirmed") || !Array.isArray(s.links) || !s.links.length ||
           s.links.some(link => !copy(link.label) || !validURL(link.url)) ||
