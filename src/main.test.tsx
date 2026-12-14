@@ -2,7 +2,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const loaded = vi.hoisted(() => ({ reading: vi.fn(), classic: vi.fn(), english: vi.fn() }));
+const loaded = vi.hoisted(() => ({ reading: vi.fn(), weekly: vi.fn(), classic: vi.fn(), english: vi.fn() }));
 let root: Root | undefined;
 vi.mock("react-dom/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-dom/client")>();
@@ -10,6 +10,10 @@ vi.mock("react-dom/client", async (importOriginal) => {
     root = actual.createRoot(container);
     return root;
   } } };
+});
+vi.mock("./weekly/WeeklyApp", () => {
+  loaded.weekly();
+  return { default: () => <main>weekly-zh</main> };
 });
 vi.mock("./ReadingApp", () => {
   loaded.reading();
@@ -46,6 +50,16 @@ describe("entry-point route splitting", () => {
     await open("");
     expect(document.body.textContent).toContain("reading-zh");
     expect(loaded.reading).toHaveBeenCalledOnce();
+    expect(loaded.weekly).not.toHaveBeenCalled();
+    expect(loaded.classic).not.toHaveBeenCalled();
+    expect(loaded.english).not.toHaveBeenCalled();
+  });
+  it("loads only the Chinese weekly reader on a weekly permalink", async () => {
+    await open("?weekly=2026-12-13&lang=en#p2");
+    expect(document.body.textContent).toContain("weekly-zh");
+    expect(document.documentElement.lang).toBe("zh-CN");
+    expect(loaded.weekly).toHaveBeenCalledOnce();
+    expect(loaded.reading).not.toHaveBeenCalled();
     expect(loaded.classic).not.toHaveBeenCalled();
     expect(loaded.english).not.toHaveBeenCalled();
   });
@@ -55,6 +69,29 @@ describe("entry-point route splitting", () => {
     expect(document.documentElement.lang).toBe("en");
     expect(loaded.classic).not.toHaveBeenCalled();
     expect(loaded.english).not.toHaveBeenCalled();
+  });
+  it("keeps retry and daily navigation available when the weekly entry chunk fails", async () => {
+    vi.doMock("./weekly/WeeklyApp", () => { throw new Error("unavailable"); });
+    try {
+      await open("?weekly=latest");
+      expect(document.querySelector('[role="alert"] h1')?.textContent).toBe("周刊暂时无法读取");
+      expect(document.querySelector("main button")?.textContent).toBe("重试");
+      expect(document.querySelector("main a")?.getAttribute("href")).toBe(import.meta.env.BASE_URL);
+    } finally { vi.doUnmock("./weekly/WeeklyApp"); }
+  });
+  it("preserves theme, accent and a reader's English daily issue on weekly entry failure", async () => {
+    vi.doMock("./weekly/WeeklyApp", () => { throw new Error("unavailable"); });
+    localStorage.setItem("brief-theme", "dark");
+    localStorage.setItem("brief-accent", "pink");
+    try {
+      await open("?weekly=2026-12-13&edition=2026-12-10-daily&backLang=en#p1");
+      expect(document.querySelector('.r-loading-page[data-theme="dark"][data-accent="pink"]')).toBeTruthy();
+      expect(document.querySelector("main a")?.getAttribute("href")).toBe(import.meta.env.BASE_URL + "?view=reading&edition=2026-12-10-daily&lang=en");
+    } finally {
+      localStorage.removeItem("brief-theme");
+      localStorage.removeItem("brief-accent");
+      vi.doUnmock("./weekly/WeeklyApp");
+    }
   });
   it("keeps the Chinese classic route and its locale switch", async () => {
     await open("?view=classic&edition=2026-10-22-daily#story");

@@ -2,8 +2,8 @@ import { calendarCards } from "./lib/calendar-cards";
 import { useCalendarFocus } from "./lib/calendar-focus";
 import { CalendarFocusControl } from "./components/CalendarFocusControl";
 import { editionsNewestFirst } from "./lib/edition-order";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { BookOpen, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, IconContext, ImageSquare, CaretDown, Check, MagnifyingGlass, Moon, NewspaperClipping, SlidersHorizontal, Sun, WarningCircle } from "@phosphor-icons/react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { BookOpen, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, ImageSquare, CaretDown, MagnifyingGlass, Newspaper, WarningCircle } from "@phosphor-icons/react";
 import { loadArchivedEdition, loadBriefManifest, loadEnglishLocaleIndex, loadEnglishOverlay, loadLatestEdition, loadSearchIndex } from "./data/briefLoader";
 import { loadEnglishSearchIndex } from "./data/englishLoader";
 import { ReadingArchive } from "./components/ReadingArchive";
@@ -13,19 +13,16 @@ import { loadReadingCalendar, type ReadingCalendar } from "./lib/reading-calenda
 import { calendarTitle } from "./lib/calendar-title";
 import { calendarReleaseType } from "./lib/calendar-release-type";
 import { readingHref, readingLanguageHref, readingLead, readingStatus, readingWindow } from "./lib/reading";
-import type { BriefEdition, BriefEntry, BriefManifest, BriefSearchIndex, EnglishLocaleIndex, ImageAsset, SectionKey } from "./types";
+import type { BriefEdition, BriefEntry, BriefManifest, BriefSearchIndex, EnglishLocaleIndex, SectionKey } from "./types";
 import "./reading.css";
 import { catchupExitHref, catchupLanguageHref, catchupTopicHref } from "./lib/catchup-location";
 import { topicKey } from "./lib/catchup";
 import { Catchup } from "./components/Catchup";
 import { EditionLoading } from "./components/EditionLoading";
-import { accents, storedTheme, storedAccent, type Theme, type Accent } from "./lib/reading-preferences";
+import { ReadingFrame } from "./components/ReadingFrame";
+import { Photo } from "./components/ReadingPhoto";
+import { weeklyHref } from "./lib/weekly-location";
 
-const accentNames: Record<Accent, [string, string]> = {
-  orange: ["暖阳橙", "Sunset orange"], cobalt: ["深海蓝", "Ocean blue"], jade: ["松林绿", "Forest green"],
-  violet: ["暮光紫", "Twilight purple"], rose: ["蔷薇红", "Rose red"], playstation: ["PS蓝", "PS blue"],
-  switch: ["NS红", "NS red"], xbox: ["XBOX绿", "XBOX green"], pink: ["糖果粉", "Candy pink"],
-};
 const sectionOrder: SectionKey[] = ["focus", "releases", "reviews", "news", "industry", "features", "rumors", "observations", "tracking", "upcoming", "search-report"];
 const sectionNames: Record<SectionKey, [string, string]> = {
   focus: ["重点新闻", "In focus"], releases: ["发售与上线", "Releases"], reviews: ["新作评分", "Reviews"],
@@ -36,27 +33,6 @@ const sectionNames: Record<SectionKey, [string, string]> = {
 const titleNames = { official_simplified: "官方简中", official_traditional: "官方繁中", common_translation: "常用译名", provisional_translation: "助手暂译（非官方）", unavailable: "暂无官方中文名" };
 const subject = (entry: BriefEntry) => entry.title.title_zh_cn || entry.title.title_en;
 const label = (pair: [string, string], english: boolean) => pair[english ? 1 : 0];
-const mediaUrl = (url: string) => /^https?:/.test(url) ? url : import.meta.env.BASE_URL + url.replace(/^\/+/, "");
-
-
-function Photo({ asset, lead = false, cover = false, english }: { asset?: ImageAsset; lead?: boolean; cover?: boolean; english: boolean }) {
-  const [failedUrl, setFailedUrl] = useState("");
-  const [loadedUrl, setLoadedUrl] = useState("");
-  if (!asset || asset.placeholder) return null;
-  if (failedUrl === asset.url && cover) return <figure className="r-photo r-photo--cover r-cover-unavailable"><ImageSquare /><span role="status">{english ? "Cover unavailable" : "封面暂不可用"}</span></figure>;
-  if (failedUrl === asset.url) return <span className="r-photo-error" role="status">{english ? "Image temporarily unavailable" : "图片暂时无法加载"}</span>;
-  const aspect = cover ? asset.aspect ?? "portrait" : "landscape";
-  const [width, height] = !cover ? [800, 450] : aspect === "square" ? [160, 160] : aspect === "portrait" ? [114, 160] : [160, 90];
-  return <figure className={`r-photo${cover ? " r-photo--cover" : ""}`}>
-    <span className="r-photo-frame" style={{ "--r-photo-aspect": `${width} / ${height}` } as CSSProperties}>
-      <img key={asset.url} src={mediaUrl(asset.url)} alt={asset.alt} width={width} height={height} decoding="async"
-        data-loaded={loadedUrl === asset.url} loading={lead ? "eager" : "lazy"} fetchPriority={lead ? "high" : "auto"}
-        onLoad={() => setLoadedUrl(asset.url)} onError={() => setFailedUrl(asset.url)} />
-    </span>
-    {!cover && <figcaption><span>{asset.credit}</span><a href={asset.sourceUrl} target="_blank" rel="noreferrer">{english ? "Image source" : "图源"}<ArrowUpRight aria-hidden="true" /></a></figcaption>}
-  </figure>;
-}
-
 function Signals({ entry, english }: { entry: BriefEntry; english: boolean }) {
   const warning = entry.fact_status === "unconfirmed" || entry.time_status !== "verified" || entry.section === "rumors" || entry.entry_flags.includes("rumor");
   return <div className="r-signals">
@@ -131,12 +107,9 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
   const [searchError, setSearchError] = useState(false);
   const [retry, setRetry] = useState(0);
   const [searchRetry, setSearchRetry] = useState(0);
-  const [theme, setTheme] = useState<Theme>(storedTheme);
-  const [accent, setAccent] = useState<Accent>(storedAccent);
   const [searchRequested, setSearchRequested] = useState(() => Boolean(location.searchParams.get("q") || catchupOpen));
   const archiveRef = useRef<HTMLElement>(null);
   const archiveOffset = useRef<number | null>(null);
-  const settingsRef = useRef<HTMLDetailsElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const [activeArea, setActiveArea] = useState("content");
   const pendingCatchupNavigation = useRef<{ open: boolean; anchor: string } | null>(null);
@@ -230,25 +203,6 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
     const shift = archive.getBoundingClientRect().top - archiveOffset.current;
     if (Math.abs(shift) > 1) window.scrollBy({ top: shift, behavior: "instant" });
   }, [manifestState, calendarState]);
-
-  useEffect(() => {
-    document.documentElement.lang = english ? "en" : "zh-CN";
-    document.documentElement.dataset.theme = theme;
-    document.body.classList.add("reading-page");
-    try { localStorage.setItem("brief-theme", theme); localStorage.setItem("brief-accent", accent); } catch { /* Optional persistence. */ }
-    return () => document.body.classList.remove("reading-page");
-  }, [theme, accent, english]);
-
-  useEffect(() => {
-    const close = (event: Event) => {
-      if (event instanceof KeyboardEvent && event.key === "Escape" && settingsRef.current?.open) {
-        settingsRef.current.open = false;
-        settingsRef.current.querySelector("summary")?.focus();
-      } else if (event.type === "pointerdown" && event.target instanceof Node && !settingsRef.current?.contains(event.target) && settingsRef.current) settingsRef.current.open = false;
-    };
-    document.addEventListener("keydown", close); document.addEventListener("pointerdown", close);
-    return () => { document.removeEventListener("keydown", close); document.removeEventListener("pointerdown", close); };
-  }, []);
 
   useEffect(() => {
     if (initialEdition || initialManifest) return;
@@ -360,24 +314,14 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
   // A story in the requested issue does not necessarily exist in a different issue.
   if (!["#archive", "#upcoming", "#catchup", "#content"].includes(location.hash)) fallbackLocation.hash = "";
 
-  return <IconContext.Provider value={{ weight: "regular", size: 20, "aria-hidden": true, focusable: false }}><div ref={pageRef} className="reading-app" data-theme={theme} data-accent={accent}>
-    <a className="r-skip" href={!edition ? "#top" : catchupOpen ? "#catchup" : "#content"}>
-      {!edition ? t("跳到简报状态", "Skip to edition status") : catchupOpen ? t("跳到补课正文", "Skip to catch-up") : t("跳到新闻正文", "Skip to news")}
-    </a>
-    <header className="r-header"><div className="r-header-inner">
-      <a className="r-brand" href={readingHref(undefined, undefined, english)}><NewspaperClipping aria-hidden="true" /><span>{t("游戏圈动态", "Daily Game Brief")}</span></a>
-      {!loadError && <nav aria-label={t("主导航", "Main navigation")}>{[["content", t("内容", "Content")], ["upcoming", t("日历", "Calendar")], ["archive", t("归档与搜索", "Archive & search")]].map(([id, name]) => <a key={id} href={catchupOpen ? catchupExitHref(location.search, id) : `#${id}`} onClick={event => {
+  return <ReadingFrame english={english} pageRef={pageRef} switchHref={switchHref}
+    skipHref={!edition ? "#top" : catchupOpen ? "#catchup" : "#content"}
+    skipLabel={!edition ? t("跳到简报状态", "Skip to edition status") : catchupOpen ? t("跳到补课正文", "Skip to catch-up") : t("跳到新闻正文", "Skip to news")}
+    navigation={!loadError && <nav aria-label={t("主导航", "Main navigation")}>{[["content", t("内容", "Content")], ["upcoming", t("日历", "Calendar")], ["archive", t("归档与搜索", "Archive & search")]].map(([id, name]) => <a key={id} href={catchupOpen ? catchupExitHref(location.search, id) : `#${id}`} onClick={event => {
         if (!catchupOpen || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         toggleCatchup(false, id);
-      }} aria-current={!catchupOpen && activeArea === id ? "location" : undefined}>{name}</a>)}</nav>}
-      <div className="r-controls">
-        <a href={switchHref} lang={english ? "zh-CN" : "en"} aria-label={t("EN · Switch to English", "切换到中文")}>{english ? "中文" : "EN"}</a>
-        <button onClick={() => setTheme(theme === "light" ? "dark" : "light")} aria-label={theme === "light" ? t("切换夜间模式", "Use dark theme") : t("切换日间模式", "Use light theme")} title={t("切换明暗主题", "Toggle theme")}>{theme === "light" ? <Moon aria-hidden="true" /> : <Sun aria-hidden="true" />}</button>
-        <details ref={settingsRef} className="r-settings" onBlur={(event) => { if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}><summary aria-label={t("阅读设置", "Reading settings")} title={t("阅读设置", "Reading settings")}><SlidersHorizontal aria-hidden="true" /></summary><fieldset><legend>{t("强调色", "Accent color")}</legend>{accents.map((value) => <label key={value} data-color={value}><input type="radio" name="reading-accent" checked={accent === value} onChange={() => setAccent(value)} /><span className="r-swatch" />{label(accentNames[value], english)}{accent === value && <Check aria-hidden="true" />}</label>)}</fieldset></details>
-      </div>
-    </div><span className="r-reading-progress" aria-hidden="true" /></header>
-
+      }} aria-current={!catchupOpen && activeArea === id ? "location" : undefined}>{name}</a>)}</nav>}>
     {!edition ? <main className="r-loading r-container" id="top" tabIndex={-1} aria-live="polite">
       {loadError ? <div className="r-recovery">
         <h1>{t("暂时无法打开这份简报", "This edition is unavailable")}</h1>
@@ -400,7 +344,10 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
       <div hidden={catchupOpen}>
       <div className="r-edition-bar">
       <div className="r-edition-line"><span><time>{edition.date.replaceAll("-", ".")}</time><span>NO.{String(edition.issueNumber).padStart(3, "0")}</span><span>{t("北京时间", "Beijing time")}</span></span></div>
-      <div className="cu-entry"><button onClick={() => toggleCatchup(true)}><BookOpen aria-hidden="true" />{t("离线补课", "Catch up")}<ArrowRight aria-hidden="true" /></button><span>{t("离开了几天？从这里接上。", "Away for a few days? Pick up where you left off.")}</span></div>
+      <div className="cu-entry">
+        <a className="r-weekly-link" href={weeklyHref("latest", currentId, english)}><Newspaper aria-hidden="true" />{t("周刊", "Weekly · 中文")}</a>
+        <button onClick={() => toggleCatchup(true)}><BookOpen aria-hidden="true" />{t("离线补课", "Catch up")}</button>
+      </div>
       </div>
       <section className="r-lead" id="content" tabIndex={-1} aria-labelledby="r-edition-title">
         {lead ? <article id={lead.id} className={`r-lead-grid${lead.images?.some((asset) => !asset.placeholder) ? "" : " r-lead-grid--text"}`}>
@@ -493,5 +440,5 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
       </div>
     </main>}
     <footer className="r-footer r-container"><div><strong>{t("游戏圈动态", "Daily Game Brief")}</strong><p>{t("编辑与维护 · Fallw1nd-津秋", "Edited and maintained by Fallw1nd-津秋")}</p></div><div><a href="https://space.bilibili.com/11108421" target="_blank" rel="noreferrer">B站<ArrowUpRight aria-hidden="true" /></a><a href="https://xiaoheihe.cn/app/user/profile/16936553" target="_blank" rel="noreferrer">{t("小黑盒", "HeyBox")}<ArrowUpRight aria-hidden="true" /></a><span>{t("微信公众号：芳墨集", "WeChat: 芳墨集")}</span><a href="#top">{t("返回顶部", "Back to top")}<ArrowUp /></a></div></footer>
-  </div></IconContext.Provider>;
+  </ReadingFrame>;
 }
