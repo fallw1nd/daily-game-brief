@@ -22,3 +22,9 @@ describe("archive URLs", () => {
     expect(cleared.search).toBe(url.search);
   });
 });
+
+it("does not interpret a malformed month, hexadecimal or exponential page counts as an archive choice", () => {
+  expect(readArchiveFilters("?month=0000-01&editions=0x20&results=1e2&q=Steam")).toEqual({
+    month: "", editionLimit: 6, resultLimit: 12, query: "Steam",
+  });
+});

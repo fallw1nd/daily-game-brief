@@ -1,4 +1,6 @@
 import type { BriefEdition, BriefEntry, FactStatus } from "../types";
+import { outlookDate } from "../outlook/location";
+import { validEditionId } from "./edition-order";
 
 export function readingLead(edition: BriefEdition): BriefEntry | undefined {
   return edition.entries.find((entry) => entry.id === edition.leadEntryId)
@@ -20,11 +22,20 @@ export function readingHref(editionId?: string, entryId?: string, english = fals
 // Retain the reader's filters and the already-encoded fragment across language changes.
 export function readingLanguageHref(location: URL, editionId: string | undefined, english: boolean) {
   const params = new URLSearchParams(location.search);
+  const current = params.get("edition");
+  const target = editionId ?? current;
+  const valid = validEditionId(target);
   params.set("view", "reading");
-  if (editionId) params.set("edition", editionId);
+  if (valid) params.set("edition", target);
+  else params.delete("edition");
   if (english) params.set("lang", "en");
   else params.delete("lang");
-  return `${import.meta.env.BASE_URL}?${params}${location.hash}`;
+  // An invalid deep link must not send the other language back into recovery.
+  // Issue-specific story IDs cannot safely travel to a different edition.
+  const changed = (current !== null && current !== target) || (target !== null && !valid);
+  const section = ["#archive", "#upcoming", "#catchup", "#content", "#top"].includes(location.hash) ||
+    outlookDate(location.hash) !== null;
+  return `${import.meta.env.BASE_URL}?${params}${changed && !section ? "" : location.hash}`;
 }
 
 const statusNames: Record<FactStatus, [string, string]> = {

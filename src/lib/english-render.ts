@@ -1,13 +1,14 @@
 import type { BriefEdition, BriefEntry, EnglishLocaleOverlay, ImageAsset, UpcomingEntry } from "../types";
 import { assetKey } from "./locale-projection.js";
-import { resolveEnglishEntryLabels, resolveEnglishUpcomingLabels } from "./locale";
+import { matchesEnglishEdition, resolveEnglishEntryLabels, resolveEnglishUpcomingLabels } from "./locale";
 
 function translatedImage(
   ownerId: string,
   asset: ImageAsset,
   overlay: EnglishLocaleOverlay["entries"][number],
 ): ImageAsset {
-  const translation = overlay.mediaAlts?.find((item) => item.assetKey === assetKey(ownerId, asset));
+  const key = overlay.mediaAlts?.length ? assetKey(ownerId, asset) : undefined;
+  const translation = overlay.mediaAlts?.find((item) => item.assetKey === key);
   return {
     ...asset,
     alt: translation?.alt?.trim() ? translation.alt : `Image for: ${overlay.headline}`,
@@ -30,6 +31,10 @@ function projectEntry(
 ): BriefEntry | null {
   const labels = resolveEnglishEntryLabels(canonical, overlay);
   if (!labels) return null;
+  const mediaAlts = overlay.mediaAlts ?? [];
+  if (!Array.isArray(mediaAlts) ||
+      mediaAlts.some(item => typeof item?.assetKey !== "string" || typeof item.alt !== "string" ||
+        (item.creditLabel !== undefined && typeof item.creditLabel !== "string"))) return null;
   return {
     ...canonical,
     title: {
@@ -44,11 +49,7 @@ function projectEntry(
     timeNote: overlay.timeNote,
     region: labels.regionLabel,
     ...(labels.releaseTypeLabel ? { releaseType: labels.releaseTypeLabel } : { releaseType: undefined }),
-    sources: labels.sources.map((source) => ({
-      label: source.displayLabel!,
-      url: source.url,
-      kind: source.kind,
-    })),
+    sources: labels.sources,
     ...(canonical.images ? {
       images: canonical.images.map((asset) => translatedImage(canonical.id, asset, overlay)),
     } : {}),
@@ -60,7 +61,7 @@ function projectUpcoming(
   overlay: EnglishLocaleOverlay["upcoming"][number],
 ): UpcomingEntry | null {
   const labels = resolveEnglishUpcomingLabels(canonical, overlay);
-  if (!labels) return null;
+  if (!labels || (overlay.coverAlt !== undefined && typeof overlay.coverAlt !== "string")) return null;
   return {
     ...canonical,
     title: {
@@ -82,17 +83,27 @@ export function projectEnglishEdition(
   canonical: BriefEdition,
   overlay: EnglishLocaleOverlay,
 ): BriefEdition | null {
-  if (overlay.entries.length !== canonical.entries.length || overlay.upcoming.length !== canonical.upcoming.length) {
-    return null;
+  if (!matchesEnglishEdition(canonical, overlay)) return null;
+  const entries: BriefEntry[] = [];
+  for (const [index, entry] of canonical.entries.entries()) {
+    const translated = projectEntry(entry, overlay.entries[index]);
+    if (!translated) return null;
+    entries.push(translated);
   }
-  const entries = canonical.entries.map((entry, index) => projectEntry(entry, overlay.entries[index]));
-  const upcoming = canonical.upcoming.map((item, index) => projectUpcoming(item, overlay.upcoming[index]));
-  if (entries.some((entry) => entry === null) || upcoming.some((item) => item === null)) return null;
+  const upcoming: UpcomingEntry[] = [];
+  for (const [index, release] of canonical.upcoming.entries()) {
+    const translated = projectUpcoming(release, overlay.upcoming[index]);
+    if (!translated) return null;
+    upcoming.push(translated);
+  }
+  const calendarReview = canonical.sourceReport?.calendarReview;
   return {
     ...canonical,
     archiveTitle: overlay.archiveTitle,
-    entries: entries as BriefEntry[],
-    upcoming: upcoming as UpcomingEntry[],
-    sourceReport: overlay.sourceReport ? { ...overlay.sourceReport, calendarReview: canonical.sourceReport?.calendarReview } : canonical.sourceReport?.calendarReview ? { checked: [], limited: [], note: "", calendarReview: canonical.sourceReport.calendarReview } : undefined,
+    entries,
+    upcoming,
+    sourceReport: overlay.sourceReport
+      ? { ...overlay.sourceReport, calendarReview }
+      : calendarReview ? { checked: [], limited: [], note: "", calendarReview } : undefined,
   };
 }

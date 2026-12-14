@@ -1,15 +1,68 @@
 import { describe, expect, it } from "vitest";
-import { edition } from "../data/brief";
+import { edition, sourceReport } from "../data/brief";
+import japaneseOriginal from "../../public/data/archive/2026/08/2026-08-26-pm.json";
+import firstMorning from "../../public/data/archive/2026/08/2026-08-21-am.json";
 import {
   isEntryInsideEditionWindow,
+  normalizeArchiveText,
   searchArchiveEntries,
-  searchEntries,
   validateEdition,
 } from "./brief";
 
 describe("brief integrity", () => {
   it("keeps official entries backed by primary sources", () => {
     expect(validateEdition(edition)).toEqual([]);
+  });
+
+  it("reports invalid edition dates, rolled-over window times and invalid review details", () => {
+    const valid = { ...edition, sourceReport, schemaVersion: 1 };
+    for (const invalid of [
+      { date: "2026-02-30", id: "2026-02-30-pm" },
+      { windowStart: "2026-08-20 24:00" },
+      { windowStart: valid.windowEnd },
+      { sourceReport: { ...sourceReport, checked: [null] } },
+      { sourceReport: { ...sourceReport, calendarReview: { platforms: [], pages: [null] } } },
+    ]) {
+      expect(validateEdition({ ...valid, ...invalid }, { requireEnvelope: true })).not.toEqual([]);
+    }
+  });
+
+  it("stops damaged reader fields, untrusted source links and missing calendar records before rendering", () => {
+    const first = edition.entries[0];
+    for (const invalid of [
+      { title: null }, { headline: {} }, { section: "not-a-section" }, { fact_status: "unknown" },
+      { entry_flags: null }, { sources: [null] }, { sources: [{ ...first.sources[0], url: "data:text/html,example" }] },
+    ]) {
+      expect(validateEdition({ ...edition, entries: [{ ...first, ...invalid }] })).not.toEqual([]);
+    }
+    for (const upcoming of [null, [null], [{ ...edition.upcoming[0], source: null }]]) {
+      expect(validateEdition({ ...edition, upcoming }).join()).toContain("upcoming");
+    }
+  });
+
+  it("allows an original Japanese name without inventing an English name", () => {
+    // Two stories in this edition have title_ja but no title_en.
+    expect(validateEdition(japaneseOriginal, { requireEnvelope: true })).toEqual([]);
+  });
+
+  it("retains optional nulls for missing translations and explicitly unavailable photos", () => {
+    const entries = firstMorning.entries.map(entry => ({
+      ...entry,
+      ...(entry.image_status === "unavailable" ? { images: null } : {}),
+      ...(entry.title.title_zh_status === "unavailable" ? { title: { ...entry.title, title_zh_cn: null } } : {}),
+    }));
+    const published = { ...firstMorning, entries, sourceReport: { ...firstMorning.sourceReport, calendarReview: null } };
+    expect(validateEdition(published, { requireEnvelope: true })).toEqual([]);
+    const broken = entries.map(entry => entry.image_status === "unavailable" ? { ...entry, imageNote: null } : entry);
+    expect(validateEdition({ ...published, entries: broken }).join()).toContain("image or an unavailable reason");
+  });
+
+  it("does not let a later valid image hide a broken first image", () => {
+    const image = { kind: "editorial", url: "media/example.webp", alt: "Alt", credit: "Studio", sourceUrl: "https://example.org/art" };
+    for (const bad of [null, { ...image, alt: "   " }, { ...image, credit: "" }, { ...image, url: "file:///image" }]) {
+      const entry = { ...edition.entries[0], images: [bad, image] };
+      expect(validateEdition({ ...edition, entries: [entry] }).join()).toContain("invalid editorial media");
+    }
   });
 
   it("requires editorial images and covers after the legacy editions", () => {
@@ -90,7 +143,7 @@ describe("brief integrity", () => {
       isEntryInsideEditionWindow(
         {
           ...base,
-          beijingTime: edition.windowStart,
+          beijingTime: "2026-08-28 17:00",
           timeEvidenceAt: "2026-08-28T09:00:11.000Z",
         },
         {
@@ -116,10 +169,21 @@ describe("brief integrity", () => {
     ).toBe(false);
   });
 
-  it("searches Chinese names, English names, and platforms", () => {
-    expect(searchEntries(edition.entries, "乐园追放")).toHaveLength(1);
-    expect(searchEntries(edition.entries, "Chronoscript")).toHaveLength(1);
-    expect(searchEntries(edition.entries, "Netflix")).toHaveLength(1);
+  it("accepts both published time formats without losing seconds at either boundary", () => {
+    const event = (beijingTime: string, timeEvidenceAt?: string) =>
+      isEntryInsideEditionWindow({ ...edition.entries[0], beijingTime, timeEvidenceAt }, edition);
+    expect(event("2026-08-21T10:10:00+08:00")).toBe(false);
+    expect(event("2026-08-21T10:10:00.001+08:00")).toBe(true);
+    expect(event("2026-08-21T17:00:00+08:00")).toBe(true);
+    expect(event("2026-08-21T17:00:01+08:00")).toBe(false);
+    expect(event(edition.windowStart, "2026-08-21T02:10:11Z")).toBe(true);
+    expect(event(edition.windowStart, "2026-08-21T02:11:11Z")).toBe(false);
+    expect(event(edition.windowStart, "2026-08-21T10:10:11")).toBe(false);
+  });
+
+  it("normalizes composed accents, full-width forms and mixed whitespace without trimming spans", () => {
+    expect(normalizeArchiveText("　ＣＡＦＥ\u0301\n\t 　PS5　")).toBe(" café ps5 ");
+    expect(normalizeArchiveText("A\nB C\tD")).toBe("a b c d");
   });
 
   it("searches compact archive entries across editions", () => {
@@ -142,6 +206,22 @@ describe("brief integrity", () => {
 
     expect(results).toHaveLength(1);
     expect(results[0].editionId).toBe("2026-08-21-am");
+    expect(searchArchiveEntries(results, "测试游戏")).toEqual(results);
+    expect(searchArchiveEntries(results, "test game")).toEqual(results);
     expect(searchArchiveEntries(results, "")).toEqual([]);
+    expect(searchArchiveEntries(results, "　Ｔｅｓｔ　\t GAME ")).toEqual(results);
+    expect(searchArchiveEntries(results, "ｐｓ５")).toEqual(results);
+    expect(searchArchiveEntries(results, "PC PS5")).toEqual([]);
+    expect(searchArchiveEntries(results, "PC\0PS5")).toEqual([]);
+    expect(searchArchiveEntries(results, "游戏 Test")).toEqual([]);
+    expect(searchArchiveEntries(results, "Test Game 确认")).toEqual([]);
+    expect(searchArchiveEntries(results, "story-1")).toEqual([]);
+    const entry = results[0];
+    entry.platforms[1] = "Switch";
+    entry.titleEn = "New Title";
+    expect(searchArchiveEntries(results, "PS5")).toEqual([]);
+    expect(searchArchiveEntries(results, "test game")).toEqual([]);
+    expect(searchArchiveEntries(results, "switch")).toEqual(results);
+    expect(searchArchiveEntries(results, "New Title")).toEqual(results);
   });
 });

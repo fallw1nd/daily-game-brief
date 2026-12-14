@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BriefEdition, EnglishLocaleOverlay } from "../types";
-import { assetKey } from "./locale-projection.js";
+import { assetKey, upcomingKey } from "./locale-projection.js";
 import { projectEnglishEdition } from "./english-render";
 
 function canonical(): BriefEdition {
@@ -79,6 +79,68 @@ function overlay(edition: BriefEdition): EnglishLocaleOverlay {
 }
 
 describe("English presentation projection", () => {
+  it("treats null optional translation arrays like omissions without bypassing source checks", () => {
+    const edition = canonical();
+    const english = overlay(edition);
+    Object.assign(english.entries[0], { sourceLabels: null, mediaAlts: null });
+    const translated = projectEnglishEdition(edition, english)?.entries[0];
+    expect(translated?.images?.[0].alt).toBe("Image for: Test Game Announces an Update");
+    expect(translated?.sources[0].label).toBe("Steam store");
+    edition.entries[0].sources[0].label = "未收录在词典中的来源";
+    expect(projectEnglishEdition(edition, english)).toBeNull();
+  });
+
+  it("does not interpret malformed objects or strings as omitted translations", () => {
+    const edition = canonical();
+    for (const invalid of [{ sourceLabels: {} }, { sourceLabels: "" }, { mediaAlts: {} }, { mediaAlts: "" }]) {
+      const english = overlay(edition);
+      Object.assign(english.entries[0], invalid);
+      expect(projectEnglishEdition(edition, english)).toBeNull();
+    }
+  });
+
+  it("rejects misaligned IDs, missing copy and malformed arrays even when called directly", () => {
+    const edition = canonical();
+    const english = overlay(edition);
+    for (const invalid of [
+      { editionId: "2026-08-29-am" },
+      { entries: null },
+      { entries: [{ ...english.entries[0], entryId: "other" }] },
+      { entries: [{ ...english.entries[0], headline: " " }] },
+      { entries: [{ ...english.entries[0], mediaAlts: [null] }] },
+      { upcoming: [null] },
+      { upcoming: [{ upcomingId: "other" }] },
+      { upcoming: [{ ...english.upcoming[0], coverAlt: 7 }] },
+    ]) {
+      expect(projectEnglishEdition(edition, { ...english, ...invalid } as EnglishLocaleOverlay)).toBeNull();
+    }
+  });
+
+  it("uses the shared fallback identity on an old calendar item without an ID", () => {
+    const edition = canonical();
+    const english = overlay(edition);
+    Reflect.deleteProperty(edition.upcoming[0], "id");
+    english.upcoming[0] = { upcomingKey: upcomingKey(edition.id, edition.upcoming[0]) };
+    expect(projectEnglishEdition(edition, english)?.upcoming[0].title.title_en).toBe("Next Game");
+    edition.upcoming[0].date = "09.02";
+    expect(projectEnglishEdition(edition, english)).toBeNull();
+  });
+
+  it("binds display labels to canonical source positions, rejecting duplicate and unresolved labels", () => {
+    const edition = canonical();
+    const english = overlay(edition);
+    const item = english.entries[0];
+    const label = { sourceIndex: 0, label: "English publisher" };
+    for (const sourceLabels of [[label, label], [{ ...label, sourceIndex: 1 }], [{ ...label, sourceIndex: -1 }], [{ ...label, label: " " }]]) {
+      item.sourceLabels = sourceLabels;
+      expect(projectEnglishEdition(edition, english)).toBeNull();
+    }
+    item.sourceLabels = [label];
+    expect(projectEnglishEdition(edition, english)?.entries[0].sources).toEqual([
+      { ...edition.entries[0].sources[0], label: label.label },
+    ]);
+  });
+
   it("uses existing English copy when optional news and calendar alts are omitted", () => {
     const edition = canonical();
     const english = overlay(edition);

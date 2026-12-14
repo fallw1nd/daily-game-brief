@@ -20,16 +20,16 @@ const index: BriefSearchIndex = {
 
 let root: Root;
 const retry = vi.fn();
-function Reader({ error }: { error: boolean }) {
+function Reader({ error, data }: { error: boolean; data: BriefSearchIndex }) {
   const [search, setSearch] = useState(window.location.search);
   const ref = useRef<HTMLElement>(null);
   return <ReadingArchive ref={ref} english={false} editionId={august.id} editions={editions}
-    manifestState="ready" searchIndex={error ? undefined : index} searchError={error}
+    manifestState="ready" searchIndex={error ? undefined : data} searchError={error}
     requestSearch={vi.fn()} retrySearch={retry} search={search} onLocationChange={setSearch} />;
 }
-async function render(search: string, error = false) {
+async function render(search: string, error = false, data = index) {
   window.history.replaceState({ other: true }, "", `/daily-game-brief/${search}#archive`);
-  await act(async () => root.render(<Reader error={error} />));
+  await act(async () => root.render(<Reader error={error} data={data} />));
 }
 const rows = () => document.querySelectorAll<HTMLAnchorElement>(".r-archive-list > a");
 const results = () => document.querySelectorAll<HTMLAnchorElement>(".r-search-result");
@@ -141,4 +141,77 @@ describe("edition and story lookup", () => {
     expect(retry).toHaveBeenCalledOnce();
     expect(window.location.search).toBe("?month=2026-09&q=Steam");
   });
+});
+
+it("matches normalized names without replacing original ligatures, whitespace, diacritics or platform punctuation", async () => {
+  const source = index.entries[0];
+  const data = { ...index, entries: [
+    { ...source, headline: "Ｏﬃce  Cafe\u0301 · Ｏﬃce  Cafe\u0301", summary: "Unchanged", platforms: ["ＰＣ（Ｓｔｅａｍ）"] },
+  ] };
+  await render("?q=office+caf%C3%A9", false, data);
+  const row = results()[0];
+  expect(row.querySelector("h3")?.textContent).toBe(data.entries[0].headline);
+  expect(Array.from(row.querySelectorAll("mark"), mark => mark.textContent)).toEqual(["Ｏﬃce  Cafe\u0301", "Ｏﬃce  Cafe\u0301"]);
+  const field = document.querySelector("input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "PC(Steam)");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(results()[0].querySelector("small mark")?.textContent).toBe("ＰＣ（Ｓｔｅａｍ）");
+  expect(results()[0].querySelector("h3")?.textContent).toBe(data.entries[0].headline);
+});
+
+it("does not publish phonetic drafts or advance to a result until Chinese composition is committed", async () => {
+  await render("?q=Steam&results=24");
+  const field = document.querySelector("input")!;
+  field.focus();
+  const replace = vi.spyOn(window.history, "replaceState");
+  const type = async (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+    field.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
+  });
+  const enter = async () => act(async () => {
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  });
+  await act(async () => { field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })); });
+  await type("ping");
+  expect(field.value).toBe("ping");
+  await enter();
+  expect(document.activeElement).toBe(field);
+  expect(replace).not.toHaveBeenCalled();
+  const committed = index.entries[0].headline.slice(0, 4);
+  await type(committed);
+  await act(async () => { field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: committed })); });
+  expect(replace).toHaveBeenCalledTimes(1);
+  expect(new URLSearchParams(window.location.search).get("q")).toBe(committed);
+  expect(new URLSearchParams(window.location.search).get("results")).toBe("12");
+  await enter();
+  expect(document.activeElement).toBe(results()[0]);
+});
+
+it("identifies reported rumors and provisional names without downgrading the published evidence grade", async () => {
+  const item = { ...index.entries[0], headline: "Story", factStatus: "media_report" as const, section: "rumors" as const, titleStatus: "provisional_translation" as const };
+  await render("?q=Story", false, { ...index, entries: [item] });
+  expect(results()[0].querySelector(".r-archive-meta")?.textContent).toContain("传闻 · 媒体报道");
+  expect(results()[0].querySelectorAll(".r-warning")).toHaveLength(2);
+  expect(results()[0].querySelector("h3")?.textContent).toBe("Story");
+  expect(results()[0].querySelector("p")?.textContent).toBe(item.summary);
+});
+
+
+it("maps a ligature even when folding and space removal cancel out in the overall text length", async () => {
+  const item = { ...index.entries[0], headline: "ﬃ   test", summary: "Original" };
+  await render("?q=ffi", false, { ...index, entries: [item] });
+  expect(results()[0].querySelector("h3 mark")?.textContent).toBe("ﬃ");
+  expect(results()[0].querySelector("h3")?.textContent).toBe(item.headline);
+});
+
+it("distinguishes an empty search index from an unsuccessful keyword or month", async () => {
+  await render("?q=Steam&month=2026-08", false, { ...index, entries: [] });
+  expect(document.querySelector(".r-result-count")?.textContent).toBe("索引中暂无可用记录。");
+  expect(document.body.textContent).not.toContain("没有匹配");
+  expect(document.body.textContent).not.toContain("查看全部月份");
+  await act(async () => button("清空关键词，浏览往期").click());
+  expect(rows()).toHaveLength(6);
+  expect(window.location.search).toBe("?month=2026-08");
 });
