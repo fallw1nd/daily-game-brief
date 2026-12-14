@@ -1,0 +1,233 @@
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, CaretDown } from "@phosphor-icons/react";
+import { ReadingFrame } from "../components/ReadingFrame";
+import { Photo } from "../components/ReadingPhoto";
+import { readingHref, readingStatus } from "../lib/reading";
+import { weeklyHref } from "../lib/weekly-location";
+import { readWeekly, weeklyDates, type WeeklyIssue } from "./catalog";
+import "./weekly.css";
+
+const md = (day: string) => day.slice(5).replace("-", ".");
+const issueLabel = (day: string) => {
+  const start = new Date(Date.parse(day) - 6 * 86400000).toISOString().slice(0, 10);
+  const sameYear = start.slice(0, 4) === day.slice(0, 4);
+  return start.replaceAll("-", ".") + " – " + (sameYear ? md(day) : day.replaceAll("-", "."));
+};
+const origin = { pilot: "模拟试刊", ai: "AI 编辑", editorial: "AI 辅助编选", extract: "日报摘编" };
+const weekday = (day: string) => "周" + "日一二三四五六"[new Date(day).getUTCDay()];
+type OfflineImages = Record<string, string>;
+
+function Citations({ issue, refs }: { issue: WeeklyIssue; refs: string[] }) {
+  return <ul className="ww-sources">{refs.map(ref => {
+    const source = issue.sources[ref];
+    return <li key={ref}>
+      <div className="ww-meta">
+        <time dateTime={source.day}>日报 {source.day.replaceAll("-", ".")}</time>
+        <span>{source.rumor ? "未经证实" : source.grade === "multi_source_verified" ? "多家报道" : readingStatus(source.grade, false)}</span>
+        {source.time !== "verified" && <span>{source.time === "date_only" ? "仅核日期" : "时间待核"}</span>}
+      </div>
+      <a className="ww-origin" href={readingHref(source.editionId, ref)}>{source.headline}<ArrowRight /></a>
+      {source.excerpt && !source.headline.includes(source.excerpt) && <div className="ww-quote">“{source.excerpt}”</div>}
+      <div className="ww-external">{source.links.map((link, i) =>
+        <a href={link.url} key={i} target="_blank" rel="noreferrer">{link.label}<ArrowUpRight /></a>
+      )}</div>
+    </li>;
+  })}</ul>;
+}
+
+function Evidence({ issue, refs }: { issue: WeeklyIssue; refs: string[] }) {
+  if (!refs.length) return null;
+  return <details className="ww-details">
+    <summary>引用报道 · {refs.length}<CaretDown /></summary>
+    <Citations issue={issue} refs={refs} />
+  </details>;
+}
+
+function Highlight({ issue, index, images }: { issue: WeeklyIssue; index: number; images?: OfflineImages }) {
+  const h = issue.highlights[index];
+  const photo = index === 0 ? issue.image : h.image;
+  return <>
+    {index === 0 ? <h1>{h.title}</h1> : <h3>{h.title}</h3>}
+    {photo && <Photo asset={photo} localSource={images?.[photo.url]} lead={index === 0} english={false} />}
+    <div className="ww-copy">
+      <p>{h.body}</p>
+      {h.unknown && <p className="ww-unknown">{h.unknown}</p>}
+    </div>
+    <Evidence issue={issue} refs={h.refs} />
+  </>;
+}
+
+function Agenda({ issue }: { issue: WeeklyIssue }) {
+  const dates = [...new Set(issue.schedule.map(item => item.date))];
+  const start = new Date(Date.parse(issue.end) + 86400000).toISOString().slice(0, 10);
+  return <section id="schedule" tabIndex={-1}>
+    <header className="ww-heading"><h2>已公布日程</h2><span>{md(start)} – {md(issue.until)}</span></header>
+    {dates.map(date => <div className="ww-day" key={date}>
+      <time dateTime={date}>{md(date)}<span>{weekday(date)}</span></time>
+      <div>{issue.schedule.filter(s => s.date === date).map(item =>
+        <details key={item.ref} className="ww-date">
+          <summary aria-label={md(date) + " " + weekday(date) + " " + item.title}>
+            <span>{item.title}</span><CaretDown />
+          </summary>
+          <Citations issue={issue} refs={[item.ref]} />
+        </details>
+      )}</div>
+    </div>)}
+  </section>;
+}
+
+type Href = (end: string) => string;
+function WeeklyEdition({ issue, href, images }: { issue: WeeklyIssue; href: Href; images?: OfflineImages }) {
+  const pos = weeklyDates.indexOf(issue.end);
+  const older = weeklyDates[pos + 1];
+  const newer = weeklyDates[pos - 1];
+  const sections = [
+    { id: "highlights", label: "本周进展", size: issue.highlights.length - 1 },
+    { id: "schedule", label: "日程", size: issue.schedule.length },
+    { id: "forecasts", label: "预测", size: issue.forecasts.length },
+    { id: "reviews", label: "上期回看", size: issue.reviews.length },
+  ].filter(s => s.size);
+
+  return <>
+    <div className="ww-bar">
+      <div className="ww-title"><strong>游戏圈周刊</strong><span>{origin[issue.mode]}</span></div>
+      <div className="ww-period">
+        {older && <a href={href(older)} aria-label="上一期周刊"><ArrowLeft /></a>}
+        {weeklyDates.length === 1 ? <time dateTime={issue.end}>{issueLabel(issue.end)}</time> : <label>
+          <select aria-label="选择周刊" value={issue.end} onChange={e => window.location.assign(href(e.target.value))}>
+            {weeklyDates.map(day => <option key={day} value={day}>{issueLabel(day)}</option>)}
+          </select><CaretDown />
+        </label>}
+        {newer && <a href={href(newer)} aria-label="下一期周刊"><ArrowRight /></a>}
+      </div>
+      {sections.length > 1 && <nav className="ww-jump" aria-label="周刊栏目">
+        {sections.map(s => <a key={s.id} href={"#" + s.id}>{s.label}<span>{s.size}</span></a>)}
+      </nav>}
+    </div>
+
+    <article className="ww-lead" id="lead" tabIndex={-1}>
+      <Highlight issue={issue} index={0} images={images} />
+    </article>
+
+    <div className="ww-grid">
+      {issue.highlights.length > 1 && <section id="highlights" tabIndex={-1} className="ww-news" aria-label="本周其他进展">
+        <h2>本周进展</h2>
+        {issue.highlights.slice(1).map((h, i) => <article key={h.title}>
+          <Highlight issue={issue} index={i + 1} images={images} />
+        </article>)}
+      </section>}
+      {(issue.schedule.length > 0 || issue.forecasts.length > 0) && <div className="ww-outlook">
+        {issue.schedule.length > 0 && <Agenda issue={issue} />}
+        {issue.forecasts.length > 0 && <section id="forecasts" tabIndex={-1}>
+          <header className="ww-heading"><h2>下周预测</h2><time dateTime={issue.until}>核查至 {md(issue.until)} 日报</time></header>
+          {issue.forecasts.map(p => <article className="ww-prediction" key={p.id} id={p.id} tabIndex={-1}>
+            <div className="ww-heading"><h3>{p.subject}</h3><span>信心{p.confidence === "低" ? "较低" : "中等"}</span></div>
+            <p>{p.claim}</p>
+            <details className="ww-details">
+              <summary>依据与核查条件<CaretDown /></summary>
+              <dl>
+                <dt>依据</dt><dd>{p.why}</dd>
+                <dt>何时改变判断</dt><dd>{p.change}</dd>
+                <dt>如何核查</dt><dd>{p.check}</dd>
+              </dl>
+              <Citations issue={issue} refs={p.refs} />
+              {newer === issue.until && <a className="ww-follow" href={href(newer) + "#review-" + p.id}>查看下期核查<ArrowRight /></a>}
+            </details>
+          </article>)}
+        </section>}
+      </div>}
+      {issue.reviews.length > 0 && <section id="reviews" className="ww-reviews" tabIndex={-1}>
+        <h2>上期回看</h2>
+        {issue.reviews.map(r => <article key={r.id} id={"review-" + r.id} tabIndex={-1}>
+          <div className="ww-heading"><h3>{r.subject}</h3><span className="ww-verdict" data-verdict={r.verdict}>{r.verdict}</span></div>
+          <a className="ww-original-claim" href={href(r.previousEnd) + "#" + r.id}>{r.claim}<ArrowUpRight /></a>
+          <p>{r.reason}</p>
+          {r.quote && <blockquote>{r.quote}</blockquote>}
+          <Evidence issue={issue} refs={r.refs} />
+        </article>)}
+      </section>}
+    </div>
+    <footer className="ww-footer">
+      {older && <a href={href(older)}><ArrowLeft />上期</a>}
+      {newer && <a href={href(newer)}>下期<ArrowRight /></a>}
+      <a href="#weekly">返回顶部<ArrowUp /></a>
+    </footer>
+  </>;
+}
+
+export default function WeeklyApp({ offlineCovers }: { offlineCovers?: Record<string, string> }) {
+  const params = new URLSearchParams(window.location.search);
+  const requested = params.get("weekly");
+  const end = !requested || requested === "latest" ? weeklyDates[0] : requested;
+  const editionId = params.get("edition") || undefined;
+  const english = params.get("backLang") === "en";
+  const href = (date: string) => weeklyHref(date, editionId, english, offlineCovers ? "" : undefined);
+  const daily = readingHref(editionId, undefined, english);
+  const [issue, setIssue] = useState<WeeklyIssue>();
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const page = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!weeklyDates.includes(end)) return;
+    let active = true;
+    setFailed(false);
+    void readWeekly(end).then(value => {
+      if (!active) return;
+      if (!offlineCovers && (!requested || requested === "latest")) {
+        const url = new URL(window.location.href);
+        url.searchParams.set("weekly", end);
+        window.history.replaceState(window.history.state, "", url);
+      }
+      setIssue(value);
+    }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [end, retry]);
+
+  useEffect(() => {
+    document.title = issue ? "游戏圈周刊 · " + issueLabel(issue.end) : "游戏圈周刊";
+    if (!issue) return;
+    const frame = requestAnimationFrame(() => {
+      const anchor = document.getElementById(window.location.hash.slice(1));
+      if (anchor) {
+        const detail = anchor.matches(".ww-prediction") && anchor.querySelector("details");
+        if (detail) detail.open = true;
+        anchor.scrollIntoView({ block: "start" });
+        anchor.focus({ preventScroll: true });
+      }
+    });
+    const measure = () => {
+      const height = document.documentElement.scrollHeight - window.innerHeight;
+      page.current?.style.setProperty("--r-progress", String(height > 0 ? Math.min(1, Math.max(0, window.scrollY / height)) : 0));
+    };
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    if (page.current) observer?.observe(page.current);
+    window.addEventListener("scroll", measure, { passive: true });
+    window.addEventListener("resize", measure);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+      window.removeEventListener("scroll", measure);
+      window.removeEventListener("resize", measure);
+    };
+  }, [issue]);
+
+  return <ReadingFrame pageRef={page} skipHref="#weekly" skipLabel="跳到周刊正文" navigation={
+    <nav aria-label="主导航">
+      <a href={daily}>{english ? "英文日报" : "日报"}</a>
+      <a href={daily + "#upcoming"}>日历</a>
+      <a href={daily + "#archive"}>归档与搜索</a>
+    </nav>
+  }>
+    <main id="weekly" className="ww r-container" tabIndex={-1}>
+      {issue ? <WeeklyEdition issue={issue} href={href} images={offlineCovers} /> :
+        <div className="ww-state" role={failed ? "alert" : "status"}>
+          {!weeklyDates.includes(end) ? <><h1>这期周刊尚未收录</h1>
+            <a href={weeklyDates.length ? href(weeklyDates[0]) : daily}>{weeklyDates.length ? "查看最新周刊" : "返回日报"}<ArrowRight /></a></>
+            : failed ? <><h1>周刊暂时无法读取</h1><button className="r-button" onClick={() => setRetry(v => v + 1)}>重试</button></>
+              : "正在读取周刊…"}
+        </div>}
+    </main>
+  </ReadingFrame>;
+}

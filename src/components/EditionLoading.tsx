@@ -15,9 +15,8 @@ export function EditionLoading({ english = false }: { english?: boolean }) {
       <span className="r-loader-sheet r-loader-sheet--front"><i /><i /><i /></span>
     </div>
     <div className="r-loader-copy">
-      <span className="r-loader-eyebrow">DAILY GAME BRIEF</span>
       <h1>{english ? "Loading your brief" : "正在读取简报"}</h1>
-      <p>{slow ? (english ? "The connection is slow. Still loading…" : "连接较慢，仍在读取…") : (english ? "News, ready to read." : "新闻，即将呈现。")}</p>
+      {slow && <p>{english ? "The connection is slow. Still loading…" : "连接较慢，仍在读取…"}</p>}
     </div>
     <div className="r-loader-track" aria-hidden="true"><span /></div>
   </div>;

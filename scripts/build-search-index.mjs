@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { splitNews } from "./lib/archive-news.mjs";
 import { buildEnglishLocaleIndex } from "./lib/locale-index.mjs";
 
 const dataRoot = resolve("public/data");
@@ -18,13 +19,13 @@ for (const manifestItem of [...manifest.editions].sort((a, b) => b.id.localeComp
     const overlay = JSON.parse(await readFile(resolve(dataRoot, localeState.path), "utf8"));
     overlayByEntry = new Map((overlay.entries ?? []).map((entry) => [entry.entryId, entry]));
   }
-  for (const entry of edition.entries ?? []) {
-    const english = overlayByEntry.get(entry.id);
+  for (const { entry, editionId, entryId, date } of splitNews(edition)) {
+    const english = overlayByEntry.get(entryId);
     items.push({
-      editionId: edition.id,
-      entryId: entry.id,
+      editionId,
+      entryId,
       issue: edition.issueNumber,
-      date: edition.date,
+      date,
       period: edition.period,
       section: entry.section,
       tracking: entry.tracking === true,

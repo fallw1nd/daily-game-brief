@@ -260,6 +260,9 @@ describe("reading sample", () => {
     const editionBar = container.querySelector('.r-edition-bar')!;
     expect(editionBar.firstElementChild?.className).toBe('r-edition-line');
     expect(editionBar.querySelectorAll('.cu-entry button')).toHaveLength(1);
+    const weekly = editionBar.querySelector<HTMLAnchorElement>('.r-weekly-link')!;
+    expect(weekly.textContent).toBe('周刊');
+    expect(weekly.href).toContain('?weekly=latest&edition=' + edition.id);
     expect(editionBar.querySelector('time')?.textContent).toBe(edition.date.replaceAll('-', '.'));
     expect(container.querySelector<HTMLDetailsElement>("#edition-note")?.open).toBe(false);
     const about = container.querySelector<HTMLElement>("#edition-note summary")!;
