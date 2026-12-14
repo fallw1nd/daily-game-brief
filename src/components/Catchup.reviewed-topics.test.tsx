@@ -55,6 +55,9 @@ it.each(groups.flatMap(group => group.aliases.flatMap(alias => [false, true].map
   const index: BriefSearchIndex = { schemaVersion: 1, updatedAt: "2026-11-07", entries };
   root = createRoot(document.getElementById("root")!);
   await act(async () => root!.render(<Catchup index={index} english={english} error={false} onRetry={() => {}} onClose={() => {}} />));
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
   expect(document.querySelector("select")?.value).toBe(group.canonical);
   expect([...document.querySelectorAll("option")].filter(option => group.aliases.includes(option.value))).toHaveLength(1);
   expect(document.querySelector(".cu-results-heading h2")?.textContent).toBe(english ? group.titleEn : group.titleZhCn);

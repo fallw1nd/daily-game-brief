@@ -77,14 +77,12 @@
 - 筛选状态目前保留在当前组件会话内，跨原期跳转返回不承诺恢复所选主题/日期；入口本身由 catchup=1 标记并支持历史导航。
 - 是否上线由用户看过成果后决定。此包不是上线确认，也没有触发任何生产发布。
 
-## 本地复现
+## 复查入口
 
-在基线仓库应用补丁，安装现有 lockfile 依赖后：
+当前版本可用 `npm run check` 验证，再运行 `npm run dev -- --host 127.0.0.1 --port 5180`，
+打开 `/daily-game-brief/?catchup=1`。头版与语言切换的验收路线见[头版交接](FRONT_PAGE.md)。
 
-- `npm run check`
-- `npm run dev -- --host 127.0.0.1 --port 5180`
-- 打开 `/daily-game-brief/?catchup=1`
-- `npm run build:search && node scripts/build-catchup-preview.mjs`
-- `node scripts/check-catchup-preview.mjs`
-
-HTML 生成于 `preview-artifacts/offline-catchup-preview.html`。生产 pipeline 不会调用新增预览脚本。
+本页记录的离线快照只适用于 10 月 19 日的日期范围、文案和筛选器。
+历史复现请在 [c634235b](https://github.com/fallw1nd/daily-game-brief/tree/c634235b)
+对应的独立副本运行当时的 `scripts/build-catchup-preview.mjs` 和 `scripts/check-catchup-preview.mjs`。
+两者均已从现行代码退役。每周风向的离线导出仍用 `npm run weekly:export`。

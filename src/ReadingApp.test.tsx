@@ -516,6 +516,7 @@ describe("topic history navigation", () => {
     document.body.innerHTML = '<div id="root"></div>';
     root = createRoot(document.getElementById("root")!);
     await act(async () => root!.render(<ReadingApp initialEdition={edition} initialManifest={manifest} initialSearchIndex={search} />));
+    await act(async () => { await vi.dynamicImportSettled(); });
     const select = document.querySelector<HTMLSelectElement>(".cu select")!;
     await act(async () => { select.value = "title:archive"; select.dispatchEvent(new Event("change", { bubbles: true })); });
     const href = document.querySelector<HTMLAnchorElement>('.r-controls a[lang="en"]')!.href;

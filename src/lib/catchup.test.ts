@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BriefSearchEntry } from "../types";
-import { catchupRange, catchupTopics, filterCatchup, resolveCatchupTopic, topicKey, topicLabel, validCatchupDate } from "./catchup";
+import { catchupCounts, catchupCoverage, catchupRange, catchupTopics, createTopicFinder, filterCatchup, newestEditionsFirst, resolveCatchupTopic, topicKey, topicLabel, validCatchupDate } from "./catchup";
 
 function entry(overrides: Partial<BriefSearchEntry> = {}): BriefSearchEntry {
   return {
@@ -53,6 +53,8 @@ describe("catchup topics", () => {
     expect(topicKey(entry({ titleKey: " ", titleEn: "Game A" }))).toBe("title:game a");
     expect(topicKey(entry({ titleKey: undefined, titleEn: "Game A: Remastered" }))).toBe("title:game a: remastered");
     expect(topicKey(entry({ titleKey: undefined, titleEn: "" }))).toBe("");
+    expect(topicKey({})).toBe("");
+    expect(topicKey({ titleKey: "reviewed-key" })).toBe("reviewed-key");
     expect(topicKey(entry({ titleKey: undefined, titleEn: "Game-A" }))).not.toBe(topicKey(entry({ titleKey: undefined, titleEn: "Game A" })));
   });
 
@@ -117,6 +119,8 @@ describe("catchup filtering", () => {
     const result = filterCatchup(entries, range);
     expect(result.map((item) => `${item.period}:${item.entryId}`)).toEqual(["am:a", "daily:a", "daily:b", "pm:a"]);
     expect(filterCatchup([...entries].reverse(), range)).toEqual(result);
+    expect(newestEditionsFirst(result).map(item => item.period + ":" + item.entryId)).toEqual(["pm:a", "daily:a", "daily:b", "am:a"]);
+    expect(result[0].period).toBe("am");
   });
 
   it("filters by exact topic identity and does not mutate or discard story details", () => {
@@ -165,4 +169,19 @@ describe("reviewed topic identities", () => {
     expect(catchupTopics([...stories, ...entries], false)).toHaveLength(distinct.length + 1);
     expect(filterCatchup([...stories, ...entries], { start: "2026-10-01", end: "2026-10-19", topic: "gta-6" })).toEqual(stories);
   });
+});
+
+it("uses only real dates for topic discovery and counts reviewed aliases in the chosen window", () => {
+  const old = entry({ date: "2026-09-01", titleKey: "gta-6", titleEn: "GTA 6" });
+  const latest = entry({ date: "2026-12-05", titleKey: "grand-theft-auto-vi", titleEn: "Grand Theft Auto VI" });
+  const malformed = entry({ date: "2026-02-29", titleKey: "orphan" });
+  const { stories, earliest, latest: end } = catchupCoverage([latest, malformed, old]);
+  expect([earliest, end]).toEqual([old.date, latest.date]);
+  expect(stories).toEqual([latest, old]);
+  expect([...catchupCounts(stories)]).toEqual([["grand-theft-auto-vi", 2]]);
+  const find = createTopicFinder(stories);
+  expect([...find("ＧＴＡ  6")]).toEqual(["grand-theft-auto-vi"]);
+  expect([...find("THefT VI")]).toEqual(["grand-theft-auto-vi"]);
+  expect(find("orphan").size).toBe(0);
+  expect(catchupCoverage([malformed])).toEqual({ stories: [], earliest: "", latest: "" });
 });
