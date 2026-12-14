@@ -39,9 +39,12 @@ function links(row: WeeklySource) {
 function newEvidence(before: WeeklyIssue, priorRefs: string[], after: WeeklyIssue, refs: string[]) {
   const keys = topics(before, priorRefs);
   const oldLinks = new Set(priorRefs.flatMap(ref => links(before.sources[ref])));
+  const title = (s: WeeklySource) => s.headline.normalize("NFKC").replace(/\s/g, "");
+  const oldTitles = new Set(priorRefs.map(ref => title(before.sources[ref])));
   return refs.filter(ref => {
     const row = after.sources[ref];
     return row.day >= after.start && !row.rumor && keys.has(row.topic ?? "")
+      && (row.time === "verified" || row.time === "date_only") && !oldTitles.has(title(row))
       && !priorRefs.includes(ref) && links(row).every(url => !oldLinks.has(url));
   });
 }
@@ -51,7 +54,8 @@ function newEvidence(before: WeeklyIssue, priorRefs: string[], after: WeeklyIssu
 function followup(before: WeeklyIssue, after: WeeklyIssue): Followup[] {
   const { lead, prediction } = selectStory(before);
   if (prediction) return [];
-  const update = after.highlights.find(h => newEvidence(before, lead.refs, after, h.refs).length > 0);
+  const candidates = after.followup ? [after.followup, ...after.highlights] : after.highlights;
+  const update = candidates.find(h => newEvidence(before, lead.refs, after, h.refs).length > 0);
   return update ? [{ previousEnd: before.end, end: after.end, original: lead, update }] : [];
 }
 
@@ -65,7 +69,7 @@ function results(before: WeeklyIssue, after: WeeklyIssue | undefined, now: numbe
       if (!check || check.claim !== forecast.claim || check.subject !== forecast.subject) {
         throw new Error("Review does not match the original prediction");
       }
-      if (check.verdict !== "尚无法判断" && (!check.quote?.trim()
+      if (check.verdict !== "尚无法判断" && (!check.quote?.trim() || check.refs.some(ref => after.sources[ref].rumor)
         || !newEvidence(before, forecast.refs, after, check.refs).length)) {
         throw new Error("Missing evidence for review");
       }

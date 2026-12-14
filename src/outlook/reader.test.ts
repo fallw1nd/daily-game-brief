@@ -115,9 +115,11 @@ describe("reading published outlooks", () => {
     expect(a.sources.new?.day).toBe(verdict === "尚无法判断" ? undefined : "2026-12-16");
   });
 
-  it.each(["copied", "other", "claim", "missing", "pilot"])("rejects a corrupt review (%s) independently of the article", async issue => {
+  it.each(["copied", "reprint", "undated", "other", "claim", "missing", "pilot"])("rejects a corrupt review (%s) independently of the article", async issue => {
     const { original, after } = await checked();
     if (issue === "copied") after.sources.new.links[0].url = original.sources[original.forecasts[0].refs[0]].links[0].url + "#news";
+    if (issue === "reprint") after.sources.new.headline = " " + original.sources[original.forecasts[0].refs[0]].headline;
+    if (issue === "undated") after.sources.new.time = "unknown";
     if (issue === "other") after.sources.new.topic = "different-game";
     if (issue === "claim") after.reviews[0].claim = "修改过的判断";
     if (issue === "missing") after.reviews = [];
