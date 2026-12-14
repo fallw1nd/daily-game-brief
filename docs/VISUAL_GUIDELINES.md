@@ -1,6 +1,6 @@
 # Visual reference
 
-The accepted ReadingApp implementation and `docs/READING_SAMPLE.md` describe the current default UI. The original hierarchy below remains a reference for the classic view; do not undo an accepted design merely to match old numeric values. Use Phosphor icons consistently.
+[The front page](FRONT_PAGE.md) documents the daily reader, including the integrated weekly outlook. [Reading sample](READING_SAMPLE.md) preserves the earlier review notes. The hierarchy below describes the classic view. Use Phosphor icons consistently.
 
 ## Permanent Editorial Hierarchy
 

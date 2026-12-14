@@ -266,6 +266,35 @@ describe("Responses API adapter with in-memory transport", () => {
     output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify(content) }] }],
   });
 
+  it.each([
+    ["multiple leads", d => d.highlights.push({ ...d.highlights[0], title: "发布会的其他安排" }), /one lead/],
+    ["a second forecast", d => d.forecasts.push({ ...d.forecasts[0], claim: "可能会公布新增职业。" }), /one forecast/],
+    ["a paraphrased appointment", d => { d.forecasts[0].claim = "《游戏e1》将于 12 月 17 日如期举办发布会。"; }, /announced event/],
+    ["an unrelated forecast", d => {
+      d.forecasts[0].refs = ["e2"];
+      d.excerpts.push({ ref: "e2", quote: "公布主机版实机演示" });
+    }, /unrelated/],
+    ["an unrelated schedule", d => {
+      d.forecasts = [];
+      d.highlights = [{ title: "团队公布实机", body: "主机版实机演示已公开。", unknown: "", refs: ["e2"] }];
+      d.excerpts.push({ ref: "e2", quote: "公布主机版实机演示" });
+    }, /unrelated/],
+  ])("rejects %s before accepting a newly generated outlook", async (_, edit, error) => {
+    const content = draft();
+    edit(content);
+    const send = vi.fn(async () => response(content));
+    await expect(generateWeeklyAI(await base(), mock(send))).rejects.toThrow(error);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("allows a known date and unresolved question without forcing an AI prediction", async () => {
+    const content = { ...draft(), forecasts: [] };
+    const { issue } = await generateWeeklyAI(await base(), mock(async () => response(content)));
+    expect(issue.forecasts).toEqual([]);
+    expect(issue.highlights[0].unknown).toBe("节目单尚未公布。");
+    expect(issue.schedule[0].date).toBe("2026-12-17");
+  });
+
   it("sends a single bounded request to a fixed endpoint and binds each excerpt to its cited story", async () => {
     const send = vi.fn(async () => response(draft()));
     const material = await base();

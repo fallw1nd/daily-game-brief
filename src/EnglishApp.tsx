@@ -1,4 +1,6 @@
 import "./classic-fonts.css";
+import "./styles.css";
+import "./locale.css";
 import { calendarCards } from "./lib/calendar-cards";
 import { useCalendarFocus } from "./lib/calendar-focus";
 import { CalendarFocusControl } from "./components/CalendarFocusControl";

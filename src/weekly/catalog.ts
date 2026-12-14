@@ -2,6 +2,8 @@ import type { FactStatus, ImageAsset } from "../types";
 
 export interface WeeklySource {
   editionId: string;
+  /** Canonical news-trail key. Older exports may only have a citation ID. */
+  topic?: string;
   day: string;
   headline: string;
   excerpt?: string;
@@ -20,6 +22,8 @@ export interface WeeklyIssue {
   storyCount: number;
   image?: ImageAsset;
   highlights: { title: string; body: string; unknown: string; refs: string[]; image?: ImageAsset }[];
+  /** A verified archive excerpt used only for follow-up, not an additional lead. */
+  followup?: WeeklyIssue["highlights"][number];
   schedule: { date: string; title: string; ref: string }[];
   forecasts: {
     id: string; subject: string; claim: string; why: string; change: string; check: string;
@@ -61,7 +65,8 @@ function assertIssue(issue: WeeklyIssue, end: string, trial: boolean) {
       !Array.isArray(issue.schedule) || issue.schedule.length > 6 ||
       !Array.isArray(issue.forecasts) || issue.forecasts.length > (issue.mode === "extract" ? 0 : 3) ||
       !Array.isArray(issue.reviews) || issue.reviews.length > 3) throw new Error("Invalid issue");
-  if (!validImage(issue.image) || !issue.highlights.every(h => validImage(h.image))) throw new Error("Invalid image");
+  const highlights = issue.followup === undefined ? issue.highlights : [...issue.highlights, issue.followup];
+  if (!validImage(issue.image) || !highlights.every(h => validImage(h.image))) throw new Error("Invalid image");
   function sources(refs: string[], optional = false) {
     if (!Array.isArray(refs) || (!optional && !refs.length) || refs.length > 6 || new Set(refs).size !== refs.length) {
       throw new Error("Invalid citation");
@@ -69,6 +74,7 @@ function assertIssue(issue: WeeklyIssue, end: string, trial: boolean) {
     return refs.map(ref => {
       const s = issue.sources[ref];
       if (!validId(ref) || !Object.hasOwn(issue.sources, ref) || !validId(s.editionId) || !validDay(s.day) || s.day > end ||
+          (s.topic !== undefined && !copy(s.topic)) ||
           !copy(s.headline) || (s.excerpt !== undefined && !copy(s.excerpt)) || typeof s.rumor !== "boolean" ||
           s.rumor !== (s.grade === "unconfirmed") || !Array.isArray(s.links) || !s.links.length ||
           s.links.some(link => !copy(link.label) || !validURL(link.url)) ||
@@ -78,7 +84,7 @@ function assertIssue(issue: WeeklyIssue, end: string, trial: boolean) {
       return s;
     });
   }
-  for (const h of issue.highlights) {
+  for (const h of highlights) {
     if (!copy(h.title) || !copy(h.body) || typeof h.unknown !== "string"
         || !sources(h.refs).some(s => !s.rumor && s.day >= issue.start)) throw new Error("Invalid highlight");
   }

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, type MouseEvent, type RefObject } from "rea
 import { ArrowDown, ArrowRight, CalendarBlank, CaretDown, MagnifyingGlass, X } from "@phosphor-icons/react";
 import { initialEditions, pageSize, readArchiveFilters, writeArchiveFilters, type ArchiveFilters } from "../lib/archive-location";
 import { searchArchiveEntries } from "../lib/brief";
+import { Headline } from "../press/News";
 import { readingHref, readingStatus } from "../lib/reading";
 import type { BriefManifestItem, BriefSearchEntry, BriefSearchIndex } from "../types";
 
@@ -110,10 +111,10 @@ export function ReadingArchive({
     nextRow.current = null;
   }, [editionLimit, resultLimit, ref]);
 
-  return <section ref={ref} id="archive" tabIndex={-1} className="r-archive" aria-labelledby="r-archive-title"
+  return <section ref={ref} id="archive" tabIndex={-1} className="r-archive" aria-busy={manifestState === "loading"} aria-labelledby="r-archive-title"
     onKeyDown={event => { enterTarget.current = event.key === "Enter" ? event.target : null; }}
     onPointerDown={() => { enterTarget.current = null; }}>
-    <header className="r-archive-heading">
+    <header className="r-archive-heading r-section-heading">
       <div>
         <h2 id="r-archive-title">{t("往期简报", "Past editions")}</h2>
         {manifestState === "ready" && <span>{t(`${issues.length} 期归档`, `${issues.length} edition${issues.length === 1 ? "" : "s"}`)}</span>}
@@ -184,7 +185,7 @@ export function ReadingArchive({
             <time dateTime={item.date}>{item.date}</time><span>NO.{String(item.issueNumber).padStart(3, "0")}</span>
             {item.id === editionId && <small>{t("当前阅读", "Reading")}</small>}
           </span>
-          <strong>{item.archiveTitle || t("本期简报", "Edition")}</strong>
+          <strong><Headline text={item.archiveTitle || t("本期简报", "Edition")} period /></strong>
           <ArrowRight />
         </a>)}
       </div>
