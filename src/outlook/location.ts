@@ -18,6 +18,7 @@ export function legacyOutlookHref(url: URL): string | null {
   if (params.get("backLang") === "en") params.set("lang", "en");
   params.delete("backLang");
   params.delete("weekly");
+  params.delete("catchup");
   params.set("view", "reading");
   return url.pathname + "?" + params + outlookHash(end);
 }

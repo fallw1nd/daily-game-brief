@@ -19,7 +19,16 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 });
 afterEach(async () => { await act(async () => root.unmount()); vi.restoreAllMocks(); localStorage.clear(); });
-async function render(english = false, data = index) { await act(async () => root.render(<StrictMode><Catchup index={data} english={english} error={false} onRetry={() => {}} onClose={() => {}} /></StrictMode>)); }
+async function render(english = false, data = index) {
+  await act(async () => root.render(
+    <StrictMode>
+      <Catchup index={data} english={english} error={false} onRetry={() => {}} onClose={() => {}} />
+    </StrictMode>
+  ));
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
+}
 async function click(text: string) {
   const button = [...document.querySelectorAll("button")].find(item => item.textContent === text);
   expect(button).toBeTruthy();
@@ -141,6 +150,8 @@ it("handles blocked storage reads and malformed data without crashing or droppin
   expect(document.querySelectorAll(".cu-pin-topic")).toHaveLength(1);
   expect(document.querySelector(".cu-pins [role=status]")).toBeTruthy();
   read.mockRestore(); write.mockRestore();
+  await click("取消常看");
+  expect(localStorage.getItem(pinnedTopicsKey)).toBe("[]");
 });
 
 it.each([false, true])("keeps focus in the pin shelf after removing first, last and only pins (English=%s)", async english => {
@@ -156,8 +167,8 @@ it.each([false, true])("keeps focus in the pin shelf after removing first, last 
   await removeAt(1);
   expect(document.activeElement).toBe(document.querySelector(".cu-pin-topic"));
   await removeAt(0);
-  expect(document.activeElement?.id).toBe("cu-pins-title");
-  expect(document.activeElement?.getAttribute("tabindex")).toBe("-1");
+  expect(document.activeElement).toBe(document.querySelector(".cu-pins-heading button"));
+  expect(document.activeElement?.classList.contains("r-sr-only")).toBe(false);
 });
 
 it("does not move focus during pin initialization or a cross-tab update", async () => {
@@ -168,4 +179,72 @@ it("does not move focus during pin initialization or a cross-tab update", async 
   expect(document.activeElement).toBe(select);
   await storage(null);
   expect(document.activeElement).toBe(select);
+});
+
+it("never overwrites unreadable browser pins, then merges pending choices after recovery", async () => {
+  localStorage.setItem(pinnedTopicsKey, '["other-tab"]');
+  const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("Denied"); });
+  const write = vi.spyOn(Storage.prototype, "setItem");
+  await render();
+  await click("设为常看主题");
+  expect(write).not.toHaveBeenCalled();
+  expect(document.querySelector(".cu-pins-warning")).not.toBeNull();
+  read.mockRestore();
+  expect(localStorage.getItem(pinnedTopicsKey)).toBe('["other-tab"]');
+  await choose("gta-online");
+  await click("设为常看主题");
+  expect(JSON.parse(localStorage.getItem(pinnedTopicsKey)!)).toEqual(["other-tab", "grand-theft-auto-vi", "gta-online"]);
+});
+
+it("retains pending additions and removals across storage events without writing on sync", async () => {
+  localStorage.setItem(pinnedTopicsKey, '["old"]');
+  await render();
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Quota"); });
+  await click("设为常看主题");
+  await act(async () => document.querySelector<HTMLButtonElement>(".cu-pin-remove")!.click());
+  write.mockRestore();
+  await storage('["old","other-tab"]');
+  expect(document.querySelector(".cu-pins-warning")).not.toBeNull();
+  expect(document.querySelectorAll(".cu-pin-topic")).toHaveLength(2);
+  expect(document.querySelector(".cu-pins")?.textContent).toContain("侠盗猎车手VI");
+  expect(localStorage.getItem(pinnedTopicsKey)).toBe('["old","other-tab"]');
+  await choose("gta-online");
+  await click("设为常看主题");
+  expect(JSON.parse(localStorage.getItem(pinnedTopicsKey)!)).toEqual(["other-tab", "grand-theft-auto-vi", "gta-online"]);
+  expect(document.querySelector(".cu-pins-warning")).toBeNull();
+});
+
+it("returns focus to the visible timeline heading when the shelf disappears", async () => {
+  window.history.replaceState(null, "", "?catchup=1");
+  localStorage.setItem(pinnedTopicsKey, '["old"]');
+  await render();
+  const remove = document.querySelector<HTMLButtonElement>(".cu-pin-remove")!;
+  remove.focus();
+  await act(async () => remove.click());
+  expect(document.querySelector(".cu-pins")).toBeNull();
+  expect(document.activeElement?.id).toBe("cu-results-title");
+});
+
+it("keeps temporary pins across an in-page return and clears the draft after a successful save", async () => {
+  localStorage.setItem(pinnedTopicsKey, '["other-tab"]');
+  await render();
+  const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new DOMException("Denied"); });
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("Denied"); });
+  await click("设为常看主题");
+  const before = window.history.state;
+  await act(async () => root.render(null));
+  await render();
+  expect(document.querySelectorAll(".cu-pin-topic")).toHaveLength(2);
+  expect(document.querySelector(".cu-pins-warning")?.textContent).toContain("刷新后可能丢失");
+  expect(window.history.state).toEqual(before);
+  read.mockRestore();
+  write.mockRestore();
+  await choose("gta-online");
+  await click("设为常看主题");
+  expect(JSON.parse(localStorage.getItem(pinnedTopicsKey)!)).toEqual(["other-tab", "grand-theft-auto-vi", "gta-online"]);
+  localStorage.clear();
+  await act(async () => root.render(null));
+  await render();
+  expect(document.querySelector(".cu-pin-topic")).toBeNull();
+  expect(document.querySelector(".cu-pins-warning")).toBeNull();
 });

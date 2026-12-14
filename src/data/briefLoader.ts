@@ -1,22 +1,15 @@
-import { edition as fallbackEdition } from "./brief";
 import { validateEdition } from "../lib/brief";
+import { matchesEditionDate, validEditionId } from "../lib/edition-order";
 import { fetchJson } from "./fetchJson";
+import { normalizeSearchIndex } from "./searchIndex";
 import type {
   BriefEdition,
   BriefManifest,
   BriefManifestItem,
   BriefSearchIndex,
-  BriefSearchIndexPayload,
-  BriefSearchIndexV2,
   EnglishLocaleIndex,
   EnglishLocaleOverlay,
 } from "../types";
-
-export type BriefLoadResult = {
-  edition: BriefEdition;
-  source: "remote" | "fallback";
-  error?: string;
-};
 
 function dataUrl(path: string, baseUrl = import.meta.env.BASE_URL): string {
   const base = baseUrl.endsWith("/") ? baseUrl : baseUrl + "/";
@@ -43,96 +36,60 @@ export function englishOverlayUrl(
   editionId: string,
   baseUrl = import.meta.env.BASE_URL,
 ): string {
-  const [year, month] = editionId.split("-");
-  return dataUrl(`locales/en/archive/${year}/${month}/${editionId}.json`, baseUrl);
+  return dataUrl(`locales/en/${archivePath(editionId)}`, baseUrl);
+}
+
+function archivePath(editionId: string): string {
+  if (!validEditionId(editionId)) throw new Error("Invalid archive edition ID.");
+  return `archive/${editionId.slice(0, 4)}/${editionId.slice(5, 7)}/${editionId}.json`;
 }
 
 export function archivedBriefUrl(
   item: Pick<BriefManifestItem, "id" | "path"> | string,
   baseUrl = import.meta.env.BASE_URL,
 ): string {
-  if (typeof item === "string") {
-    const match = /^(\d{4})-(\d{2})-(\d{2})-(?:am|pm|daily)$/.exec(item);
-    const date = item.slice(0, 10);
-    const timestamp = Date.parse(`${date}T00:00:00Z`);
-    if (!match || !Number.isFinite(timestamp) || new Date(timestamp).toISOString().slice(0, 10) !== date) {
-      throw new Error("Invalid archive edition ID.");
-    }
-    return dataUrl(`archive/${match[1]}/${match[2]}/${item}.json`, baseUrl);
+  const path = archivePath(typeof item === "string" ? item : item.id);
+  if (typeof item !== "string" && item.path !== path && item.path !== "/" + path) {
+    throw new Error("Archive path does not match the requested edition.");
   }
-  return dataUrl(item.path, baseUrl);
+  return dataUrl(path, baseUrl);
 }
 
-function normalizeSearchIndex(candidate: BriefSearchIndexPayload): BriefSearchIndex {
-  if (candidate.schemaVersion === 1) return candidate;
-  const v2 = candidate as BriefSearchIndexV2;
-  return {
-    schemaVersion: 1,
-    updatedAt: v2.updatedAt,
-    entries: v2.items.map((item) => ({
-      editionId: item.editionId,
-      issueNumber: item.issue,
-      ...(item.tracking ? { tracking: true } : {}),
-      date: item.date,
-      period: item.period,
-      entryId: item.entryId,
-      titleKey: item.titleKey,
-      section: item.section,
-      titleStatus: item.titleStatus,
-      titleZhCn: (item as BriefSearchIndexV2["items"][number] & { titleZhCn?: string }).titleZhCn,
-      titleEn: (item as BriefSearchIndexV2["items"][number] & { titleEn?: string }).titleEn ?? item.copy.en?.subject ?? item.copy["zh-CN"].subject,
-      headline: item.copy["zh-CN"].headline,
-      summary: item.copy["zh-CN"].summary,
-      platforms: item.platforms,
-      region: item.region,
-      factStatus: item.factStatus,
-    })),
-  };
-}
-
-export async function loadLatestEdition(
+export async function loadPublishedEdition(
   signal?: AbortSignal,
   fetcher: typeof fetch = fetch,
-): Promise<BriefLoadResult> {
-  try {
-    const candidate = await fetchJson(latestBriefUrl(), signal, fetcher);
-    const errors = validateEdition(candidate, { requireEnvelope: true });
-    if (errors.length > 0) throw new Error(`brief validation failed: ${errors.join("; ")}`);
-    return { edition: candidate as BriefEdition, source: "remote" };
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    return {
-      edition: fallbackEdition,
-      source: "fallback",
-      error: error instanceof Error ? error.message : "unknown brief loading error",
-    };
-  }
+): Promise<BriefEdition> {
+  const candidate = await fetchJson(latestBriefUrl(), signal, fetcher);
+  const errors = validateEdition(candidate, { requireEnvelope: true });
+  if (errors.length > 0) throw new Error(`brief validation failed: ${errors.join("; ")}`);
+  return candidate as BriefEdition;
 }
 
 export async function loadBriefManifest(
   signal?: AbortSignal,
   fetcher: typeof fetch = fetch,
 ): Promise<BriefManifest> {
-  const candidate = await fetchJson(manifestUrl(), signal, fetcher);
-  if (typeof candidate !== "object" || candidate === null || !Array.isArray((candidate as BriefManifest).editions)) {
+  const candidate = await fetchJson(manifestUrl(), signal, fetcher) as BriefManifest;
+  if (candidate?.schemaVersion !== 1 || !Array.isArray(candidate.editions)) {
     throw new Error("brief manifest is invalid");
   }
-  return candidate as BriefManifest;
+  const ids = new Set<string>();
+  for (const item of candidate.editions) {
+    if (!item || !matchesEditionDate(item.id, item.date, item.period) || ids.has(item.id) ||
+        !Number.isSafeInteger(item.issueNumber) || item.issueNumber < 1 ||
+        (item.archiveTitle != null && typeof item.archiveTitle !== "string")) {
+      throw new Error("brief manifest is invalid");
+    }
+    ids.add(item.id);
+  }
+  return candidate;
 }
 
 export async function loadSearchIndex(
   signal?: AbortSignal,
   fetcher: typeof fetch = fetch,
 ): Promise<BriefSearchIndex> {
-  const candidate = await fetchJson(searchIndexUrl(), signal, fetcher) as Partial<BriefSearchIndexPayload>;
-  if (typeof candidate !== "object" || candidate === null) throw new Error("brief search index is invalid");
-  if (candidate.schemaVersion === 1 && Array.isArray((candidate as BriefSearchIndex).entries)) {
-    return normalizeSearchIndex(candidate as BriefSearchIndex);
-  }
-  if (candidate.schemaVersion === 2 && Array.isArray((candidate as BriefSearchIndexV2).items)) {
-    return normalizeSearchIndex(candidate as BriefSearchIndexV2);
-  }
-  throw new Error("brief search index is invalid");
+  return normalizeSearchIndex(await fetchJson(searchIndexUrl(), signal, fetcher, "no-cache"), "zh-CN");
 }
 
 export async function loadEnglishLocaleIndex(
@@ -143,6 +100,15 @@ export async function loadEnglishLocaleIndex(
   if (candidate?.schemaVersion !== 1 || candidate.locale !== "en" || !Array.isArray(candidate.editions)) {
     throw new Error("English locale index is invalid");
   }
+  const ids = new Set<string>();
+  for (const item of candidate.editions) {
+    if (!validEditionId(item?.editionId) || ids.has(item.editionId) ||
+        (item.status !== "unavailable" && item.status !== "available") ||
+        (item.status === "available" && (typeof item.archiveTitle !== "string" || !item.archiveTitle.trim()))) {
+      throw new Error("English locale index is invalid");
+    }
+    ids.add(item.editionId);
+  }
   return candidate;
 }
 
@@ -151,7 +117,7 @@ export async function loadEnglishOverlay(
   signal?: AbortSignal,
   fetcher: typeof fetch = fetch,
 ): Promise<EnglishLocaleOverlay> {
-  const candidate = await fetchJson(englishOverlayUrl(editionId), signal, fetcher) as EnglishLocaleOverlay;
+  const candidate = await fetchJson(englishOverlayUrl(editionId), signal, fetcher, "no-cache") as EnglishLocaleOverlay;
   if (candidate?.schemaVersion !== 1 || candidate.locale !== "en" || candidate.editionId !== editionId) {
     throw new Error("English locale overlay is invalid");
   }
@@ -163,7 +129,7 @@ export async function loadArchivedEdition(
   signal?: AbortSignal,
   fetcher: typeof fetch = fetch,
 ): Promise<BriefEdition> {
-  const candidate = await fetchJson(archivedBriefUrl(item), signal, fetcher);
+  const candidate = await fetchJson(archivedBriefUrl(item), signal, fetcher, "no-cache");
   const errors = validateEdition(candidate, { requireEnvelope: true });
   if (errors.length > 0) throw new Error(`archived brief validation failed: ${errors.join("; ")}`);
   const requestedId = typeof item === "string" ? item : item.id;

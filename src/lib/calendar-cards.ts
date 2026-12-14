@@ -14,7 +14,7 @@ export function calendarCards(items: UpcomingEntry[]): CalendarCard[] {
     const { title_key, title_en, title_zh_cn } = item.title;
     // Require both a stable identity and the exact original name. Incomplete
     // legacy records and conflicting titles are deliberately kept separate.
-    const key = title_key?.trim() && title_en?.trim() && item.date && item.region
+    const key = title_key?.trim() && title_en?.trim() && item.date?.trim() && item.region?.trim()
       ? JSON.stringify([title_key, title_en, title_zh_cn ?? "", item.date, item.region])
       : undefined;
     const existing = key ? groups.get(key) : undefined;

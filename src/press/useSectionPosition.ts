@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
+import { fragment, releaseAnchor } from "../lib/reader-location";
 
 // A permalink may land before the manifest, artwork, fonts and weekly issue
 // have their final sizes. Keep the chosen heading below the masthead until
@@ -15,20 +16,21 @@ export function useSectionPosition() {
       observer?.disconnect();
       cancelAnimationFrame(frame);
     };
+    const leftRelease = () => releaseAnchor(id) && fragment(window.location) !== id;
     const frame = requestAnimationFrame(() => {
       const target = document.getElementById(id);
-      if (!target || target.closest("[hidden]")) {
+      if (leftRelease() || !target || target.closest("[hidden]")) {
         stop();
         return;
       }
       const align = () => {
-        if (!target.isConnected || target.closest("[hidden]")) {
+        if (leftRelease() || !target.isConnected || target.closest("[hidden]")) {
           stop();
           return;
         }
         const margin = parseFloat(getComputedStyle(target).scrollMarginTop);
         if (!Number.isFinite(margin) || Math.abs(target.getBoundingClientRect().top - margin) > 1) {
-          target.scrollIntoView({ block: "start", behavior: "instant" });
+          target.scrollIntoView?.({ block: "start", behavior: "instant" });
         }
       };
       align();
@@ -39,6 +41,15 @@ export function useSectionPosition() {
       observer = new ResizeObserver(align);
       for (const item of document.querySelectorAll(".r-header, #top, #upcoming, #outlook")) observer.observe(item);
       window.addEventListener("popstate", stop, { signal: controller.signal });
+      if (releaseAnchor(id)) {
+        window.addEventListener(
+          "hashchange",
+          () => {
+            if (leftRelease()) stop();
+          },
+          { signal: controller.signal }
+        );
+      }
     });
     for (const type of ["pointerdown", "touchmove", "wheel", "keydown"]) {
       window.addEventListener(type, stop, { signal: controller.signal, passive: true, capture: true });

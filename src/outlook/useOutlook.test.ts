@@ -24,6 +24,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 const mount = (options: OutlookOptions) => act(async () => root.render(createElement(Probe, options)));
@@ -140,5 +141,31 @@ describe("outlook controller without a presentation layer", () => {
     await act(async () => { result.select(); });
     await ready();
     expect(location.hash).toBe("#outlook");
+  });
+
+  it("expires a visible observation at 10:10 in Shanghai without refetching or dismissing its citation", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-20T02:09:59.000Z"));
+    const reader = createOutlookReader({weeklyDates: [oldWeek,thisWeek],readWeekly}, () => Date.now());
+    const load = vi.spyOn(reader,"loadReview");
+    await mount({reader});
+    await act(async () => result.toggle("review"));
+    expect(result.review.data?.results.map(row => row.status)).toEqual(["pending","pending"]);
+    const ref = result.review.data!.results[0].forecast.refs[0];
+    await act(async () => {result.openSource(ref);});
+    await act(async () => {await vi.advanceTimersByTimeAsync(1000);});
+    expect(result.review.data?.results.map(row => row.status)).toEqual(["awaiting","awaiting"]);
+    expect(result.review.data?.results.every(row => row.check === null)).toBe(true);
+    expect(result.source?.ref).toBe(ref);
+    expect(load).toHaveBeenCalledOnce();
+  });
+
+  it("removes only the previous week’s citation when navigating", async () => {
+    await mount({reader:makeReader()});
+    await ready();
+    history.replaceState({outlookCitation:{end:thisWeek},x:5}, "");
+    await act(async () => {result.select(oldWeek);});
+    await ready();
+    expect(history.state).toEqual({x:5});
   });
 });

@@ -1,42 +1,29 @@
-import { calendarCards } from "./lib/calendar-cards";
 import { useCalendarFocus } from "./lib/calendar-focus";
 import { editionsNewestFirst } from "./lib/edition-order";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, CaretDown } from "@phosphor-icons/react";
-import {
-  loadArchivedEdition,
-  loadBriefManifest,
-  loadEnglishLocaleIndex,
-  loadEnglishOverlay,
-  loadLatestEdition,
-  loadSearchIndex,
-} from "./data/briefLoader";
-import { loadEnglishSearchIndex } from "./data/englishLoader";
+import { useArchiveData } from "./lib/useArchiveData";
+import { readEdition, type EnglishCatalogue } from "./lib/reader-edition";
+import { fragment, primaryClick, releaseAnchor } from "./lib/reader-location";
+import { readingPlan } from "./press/readingPlan";
 import { ReadingArchive } from "./components/ReadingArchive";
-import { projectEnglishEdition } from "./lib/english-render";
-import { validateEnglishOverlayForRender } from "./lib/locale";
 import { loadReadingCalendar, type ReadingCalendar } from "./lib/reading-calendar";
-import { readingHref, readingLanguageHref, readingLead, readingWindow } from "./lib/reading";
-import type { BriefEdition, BriefEntry, BriefManifest, BriefSearchIndex, EnglishLocaleIndex } from "./types";
+import { readingHref, readingLanguageHref, readingWindow } from "./lib/reading";
+import type { BriefEdition, BriefManifest, BriefSearchIndex } from "./types";
 import "./reading.css";
-import { catchupExitHref, catchupLanguageHref } from "./lib/catchup-location";
+import { catchupLanguageHref } from "./lib/catchup-location";
 import { Catchup } from "./components/Catchup";
 import { EditionLoading } from "./components/EditionLoading";
 import { ReadingFrame } from "./components/ReadingFrame";
+import { listHeadline } from "./press/typography";
 import { Headline, Lead, Story, StoryReader, sectionNames, type ReadStory } from "./press/News";
 import { ReleaseIndex, Releases } from "./press/Releases";
 import { OutlookSection } from "./press/OutlookSection";
 import { outlookDate } from "./outlook";
+import { SectionNav } from "./press/SectionNav";
 import { useSectionPosition } from "./press/useSectionPosition";
 
 const label = (pair: [string, string], english: boolean) => pair[english ? 1 : 0];
-function fragment(url: URL) {
-  try {
-    return decodeURIComponent(url.hash.slice(1));
-  } catch {
-    return "";
-  }
-}
 
 export interface ReadingProps {
   english?: boolean;
@@ -46,22 +33,39 @@ export interface ReadingProps {
 }
 
 export default function ReadingApp({ english = false, initialEdition, initialManifest, initialSearchIndex }: ReadingProps) {
-  const [location, setLocation] = useState(() => new URL(window.location.href));
+  const [{ location, readingStory }, setPage] = useState(() => ({
+    location: new URL(window.location.href),
+    readingStory: Boolean(window.history.state?.readingStory),
+  }));
+  const setLocation = useCallback((url: URL) => {
+    const story = Boolean(window.history.state?.readingStory);
+    // popstate and hashchange can describe the same traversal. A state-only
+    // change at an identical address is still a distinct history entry.
+    setPage((current) =>
+      current.location.href === url.href && current.readingStory === story ? current : { location: url, readingStory: story }
+    );
+  }, []);
   const syncLocation = () => setLocation(new URL(window.location.href));
   const catchupOpen = location.searchParams.get("catchup") === "1";
-  const requestedId = location.searchParams.get("edition");
+  const pinnedId = location.searchParams.get("edition");
   const [loadedEdition, setLoadedEdition] = useState<{ value: BriefEdition; requestedId: string | null; english: boolean }>();
+  // A story opened on the home page pins the address to today's issue for
+  // sharing. Reuse only that live home response. A reload reads the archive.
+  const requestedId = readingStory && loadedEdition?.requestedId === null && loadedEdition.value.id === pinnedId ? null : pinnedId;
   // A changed URL/language must never render the preceding request's content.
   const edition =
     initialEdition ??
     (loadedEdition?.requestedId === requestedId && loadedEdition.english === english ? loadedEdition.value : undefined);
-  const [manifest, setManifest] = useState(initialManifest);
-  const [manifestState, setManifestState] = useState<"loading" | "ready" | "error">(
-    initialManifest ? "ready" : initialEdition ? "error" : "loading"
-  );
-  const [manifestRetry, setManifestRetry] = useState(0);
-  const [searchIndex, setSearchIndex] = useState(initialSearchIndex);
-  const [englishCatalogue, setEnglishCatalogue] = useState<{ canonicalId: string; index: EnglishLocaleIndex }>();
+  const { archiveRef, manifest, manifestState, retryManifest, searchIndex, requestSearch, searchError, retrySearch } =
+    useArchiveData({
+      english,
+      editionId: edition?.id,
+      injected: Boolean(initialEdition),
+      initialManifest,
+      initialSearchIndex,
+      searchOnOpen: Boolean(location.searchParams.get("q")?.trim() || catchupOpen),
+    });
+  const [englishCatalogue, setEnglishCatalogue] = useState<EnglishCatalogue>();
   const englishIndex = englishCatalogue?.index;
   const [calendar, setCalendar] = useState<ReadingCalendar>();
   const [calendarState, setCalendarState] = useState<"loading" | "ready" | "error">("loading");
@@ -71,23 +75,18 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
   // resolver still checks its full calendar snapshot before selecting rows.
   const homeId = !initialEdition && !requestedId && !english ? edition?.id : undefined;
   const calendarFocus = useCalendarFocus(upcoming, edition?.id, manifest?.latest ?? homeId);
-  const calendarGroups = calendarCards(calendarFocus.items);
+  const calendarGroups = calendarFocus.cards;
   const [loadError, setLoadError] = useState("");
-  const [searchError, setSearchError] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [searchRetry, setSearchRetry] = useState(0);
-  const [searchRequested, setSearchRequested] = useState(() => Boolean(location.searchParams.get("q") || catchupOpen));
-  const archiveRef = useRef<HTMLElement>(null);
   const archiveOffset = useRef<number | null>(null);
   const pageRef = useRef<HTMLDivElement>(null);
-  const [activeArea, setActiveArea] = useState("content");
   const searchPending = useRef(false);
   const positionSection = useSectionPosition();
   const pendingCatchupNavigation = useRef<{ open: boolean; anchor: string } | null>(null);
   const t = (zh: string, en: string) => (english ? en : zh);
 
   const toggleCatchup = (open: boolean, anchor = "top") => {
-    if (open) setSearchRequested(true);
+    if (open) requestSearch();
     const url = new URL(window.location.href);
     if (open) url.searchParams.set("catchup", "1");
     else url.searchParams.delete("catchup");
@@ -111,35 +110,45 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
       )?.focus({ preventScroll: true });
     } else {
       const target = document.getElementById(navigation.anchor);
-      if (!searchPending.current) target?.focus({ preventScroll: true });
+      if (navigation.anchor === "archive" && archiveRef.current?.contains(document.activeElement)) return;
+      target?.focus({ preventScroll: true });
       target?.scrollIntoView({ block: "start" });
+      positionSection(navigation.anchor);
     }
-  }, [catchupOpen]);
-  useLayoutEffect(() => {
-    if (catchupOpen || !searchPending.current) return;
-    searchPending.current = false;
+  }, [catchupOpen, positionSection]);
+  const focusSearch = useCallback(() => {
     const archive = archiveRef.current;
     archive?.querySelector("input")?.focus({ preventScroll: true });
     archive?.scrollIntoView({ block: "start", behavior: "instant" });
     positionSection("archive");
-  }, [location, catchupOpen, positionSection]);
+  }, [archiveRef, positionSection]);
+  useLayoutEffect(() => {
+    if (catchupOpen || !searchPending.current) return;
+    searchPending.current = false;
+    focusSearch();
+  }, [catchupOpen, focusSearch]);
 
   function openSearch() {
-    setSearchRequested(true);
-    searchPending.current = true;
+    requestSearch();
     if (catchupOpen) {
+      searchPending.current = true;
       toggleCatchup(false, "archive");
       return;
     }
-    if (window.location.hash !== "#archive") window.history.pushState(null, "", "#archive");
-    syncLocation();
+    if (window.location.hash !== "#archive") {
+      window.history.pushState(null, "", "#archive");
+      syncLocation();
+    }
+    // Refocusing a previously visited search must also work at the same URL.
+    focusSearch();
   }
   useEffect(() => {
     const restore = () => {
       pendingCatchupNavigation.current = null;
+      searchPending.current = false;
       const url = new URL(window.location.href);
       setLocation(url);
-      if (url.searchParams.get("catchup") || url.searchParams.get("q")) setSearchRequested(true);
+      if (url.searchParams.get("catchup") === "1" || url.searchParams.get("q")) requestSearch();
     };
     window.addEventListener("popstate", restore);
     window.addEventListener("hashchange", restore);
@@ -147,84 +156,7 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
       window.removeEventListener("popstate", restore);
       window.removeEventListener("hashchange", restore);
     };
-  }, []);
-  useEffect(() => {
-    if (!edition || searchRequested || initialSearchIndex) return;
-    if (typeof IntersectionObserver === "undefined") {
-      setSearchRequested(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setSearchRequested(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: "200px" }
-    );
-    if (archiveRef.current) observer.observe(archiveRef.current);
-    return () => observer.disconnect();
-  }, [edition, searchRequested, initialSearchIndex]);
-  useEffect(() => {
-    if (!edition || !pageRef.current) return;
-    const page = pageRef.current;
-    let frame = 0;
-    const measure = () => {
-      frame = 0;
-      const remaining = document.documentElement.scrollHeight - window.innerHeight;
-      page.style.setProperty("--r-progress", String(remaining > 0 ? Math.min(1, Math.max(0, window.scrollY / remaining)) : 0));
-      const archiveTop = archiveRef.current?.getBoundingClientRect().top ?? Infinity;
-      const calendarTop = document.getElementById("upcoming")?.getBoundingClientRect().top ?? Infinity;
-      const outlookTop = document.getElementById("outlook")?.getBoundingClientRect().top ?? Infinity;
-      const threshold = Math.min(210, (page.querySelector(".r-header")?.getBoundingClientRect().bottom ?? 100) + 34);
-      archiveOffset.current = archiveTop <= threshold ? archiveTop : null;
-      setActiveArea(
-        archiveTop <= threshold
-          ? "archive"
-          : outlookTop <= threshold
-            ? "outlook"
-            : calendarTop <= threshold
-              ? "upcoming"
-              : "content"
-      );
-    };
-    const schedule = () => {
-      if (!frame) frame = window.requestAnimationFrame(measure);
-    };
-    measure();
-    window.addEventListener("scroll", schedule, { passive: true });
-    window.addEventListener("resize", schedule);
-    const resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
-    resizeObserver?.observe(page);
-    return () => {
-      window.removeEventListener("scroll", schedule);
-      window.removeEventListener("resize", schedule);
-      window.cancelAnimationFrame(frame);
-      resizeObserver?.disconnect();
-      archiveOffset.current = null;
-    };
-  }, [edition?.id, catchupOpen]);
-
-  // Move one rule between the actual labels. Their widths change with
-  // language, user text size and the compact navigation layout.
-  useLayoutEffect(() => {
-    const link = pageRef.current?.querySelector<HTMLElement>(".r-header nav a[aria-current]");
-    const nav = link?.parentElement;
-    if (!link || !nav) return;
-    const update = () => {
-      nav.style.setProperty("--tab-left", link.offsetLeft + "px");
-      nav.style.setProperty("--tab-width", String(link.offsetWidth));
-      nav.style.setProperty("--tab-top", link.offsetTop + link.offsetHeight - 4 + "px");
-    };
-    update();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(update);
-    observer.observe(nav);
-    observer.observe(link);
-    return () => observer.disconnect();
-  }, [activeArea, edition?.id, english, catchupOpen]);
-
+  }, [requestSearch, setLocation]);
   // A late manifest can replace the full calendar with a shorter selection and insert the pager.
   // Keep the archive in place only while the reader is actually there.
   useLayoutEffect(() => {
@@ -235,63 +167,20 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
   }, [manifestState, calendarState]);
 
   useEffect(() => {
-    if (initialEdition || initialManifest) return;
-    const controller = new AbortController();
-    setManifestState("loading");
-    void loadBriefManifest(controller.signal)
-      .then((value) => {
-        if (!controller.signal.aborted) {
-          setManifest(value);
-          setManifestState("ready");
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setManifestState("error");
-      });
-    return () => controller.abort();
-  }, [initialEdition, initialManifest, manifestRetry]);
-
-  useEffect(() => {
     if (initialEdition) return;
     const controller = new AbortController();
     setLoadError("");
     setLoadedEdition(undefined);
     setEnglishCatalogue(undefined);
-    void (async () => {
-      try {
-        const locales = english ? await loadEnglishLocaleIndex(controller.signal) : undefined;
-        if (controller.signal.aborted) return;
-        // Only an unpinned English home link follows the latest readable translation.
-        const targetId = requestedId ?? locales?.latestAvailableEditionId ?? null;
-        const availability = locales?.editions.find((item) => item.editionId === targetId);
-        if (locales && requestedId === null && availability?.status !== "available") {
-          throw new Error("No English edition is currently available.");
-        }
-        let canonical: BriefEdition;
-        if (targetId !== null) canonical = await loadArchivedEdition(targetId, controller.signal);
-        else {
-          const latest = await loadLatestEdition(controller.signal);
-          if (latest.source === "fallback") throw new Error(t("暂时无法读取最新一期。", "The latest edition could not be loaded."));
-          canonical = latest.edition;
-        }
-        if (locales) {
-          if (controller.signal.aborted) return;
-          // The locale index can lag behind latest.json. Keep the edition actually requested.
-          setEnglishCatalogue({ canonicalId: canonical.id, index: locales });
-          if (availability?.status !== "available") throw new Error(`The ${canonical.date} edition is unavailable in English.`);
-          const overlay = await loadEnglishOverlay(canonical.id, controller.signal);
-          const validation = await validateEnglishOverlayForRender(canonical, overlay);
-          if (validation.status !== "available") throw new Error(validation.message);
-          const projected = projectEnglishEdition(canonical, overlay);
-          if (!projected) throw new Error("The English edition could not be displayed safely.");
-          canonical = projected;
-        }
-        if (!controller.signal.aborted) setLoadedEdition({ value: canonical, requestedId, english });
-      } catch (error) {
-        if (!controller.signal.aborted)
+    void readEdition(requestedId, english, controller.signal, setEnglishCatalogue)
+      .then((value) => {
+        if (!controller.signal.aborted) setLoadedEdition({ value, requestedId, english });
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) {
           setLoadError(error instanceof Error ? error.message : t("简报暂时无法读取。", "The edition could not be loaded."));
-      }
-    })();
+        }
+      });
     return () => controller.abort();
   }, [english, initialEdition, requestedId, retry]);
 
@@ -322,28 +211,14 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
   }, [edition, manifest, manifestState, english, calendarRetry]);
 
   useEffect(() => {
-    if (initialSearchIndex || !searchRequested) return;
-    const controller = new AbortController();
-    setSearchError(false);
-    setSearchIndex(undefined);
-    const load = english ? loadEnglishSearchIndex : loadSearchIndex;
-    void load(controller.signal)
-      .then((index) => {
-        if (!controller.signal.aborted) setSearchIndex(index);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setSearchError(true);
-      });
-    return () => controller.abort();
-  }, [english, initialSearchIndex, searchRetry, searchRequested]);
-
-  useEffect(() => {
     if (!edition) return;
-    document.title = `${edition.archiveTitle || t("游戏日报", "Daily Game Brief")} · ${t("游戏圈动态", "Daily Game Brief")}`;
+    const publication = t("游戏圈动态", "Daily Game Brief");
+    document.title = edition.archiveTitle ? edition.archiveTitle + " · " + publication : publication;
     const url = new URL(window.location.href);
     const id = outlookDate(url.hash) !== null ? "outlook" : fragment(url);
     if (
       !id ||
+      releaseAnchor(id) || // Releases first reveals variants hidden by the featured filter.
       (id === "catchup" && window.history.state?.catchupPosition) ||
       (id === "archive" && window.history.state?.readingSearch)
     )
@@ -356,30 +231,17 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
     return () => cancelAnimationFrame(frame);
   }, [edition, english, positionSection]);
 
-  const lead = edition ? readingLead(edition) : undefined;
-  const others = edition?.entries.filter((entry) => entry !== lead) ?? [];
-  const sections = [...new Set(others.map((entry) => entry.section))]
-    .map((key) => ({
-      key,
-      entries: others.filter(
-        (entry) =>
-          entry.section === key &&
-          !(entry.showcaseBrief && edition?.showcases?.some((showcase) => showcase.entryIds.includes(entry.id)))
-      ),
-    }))
-    .filter((section) => section.entries.length);
-  const stories = [
-    ...(lead ? [lead] : []),
-    ...sections.flatMap((section) => section.entries),
-    ...others.filter((entry) => entry.showcaseBrief && edition?.showcases?.some((s) => s.entryIds.includes(entry.id))),
-  ];
-  const currentStory = catchupOpen ? -1 : stories.findIndex((entry) => entry.id === fragment(location));
+  const { lead, sections, showcases, stories, positions } = useMemo(() => readingPlan(edition), [edition]);
+  const currentStory = catchupOpen ? -1 : (positions.get(fragment(location)) ?? -1);
 
   const openStory: ReadStory = (event, id) => {
-    if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!primaryClick(event)) return;
     event.preventDefault();
-    window.history.pushState({ readingStory: true }, "", "#" + encodeURIComponent(id));
-    syncLocation();
+    const url = new URL(window.location.href);
+    if (edition) url.searchParams.set("edition", edition.id);
+    url.hash = encodeURIComponent(id);
+    window.history.pushState({ readingStory: true }, "", url);
+    setLocation(url);
   };
   function moveStory(id: string) {
     window.history.replaceState(window.history.state, "", "#" + encodeURIComponent(id));
@@ -417,16 +279,11 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
       ? manifest?.editions.find((item) => item.id === manifest.latest)
       : undefined;
   const currentId = edition?.id || requestedId || englishCatalogue?.canonicalId;
-  const switchHref = catchupOpen
-    ? catchupLanguageHref(location.search, !english)
-    : readingLanguageHref(location, currentId, !english);
+  const switchHref =
+    catchupOpen && edition ? catchupLanguageHref(location.search, !english) : readingLanguageHref(location, currentId, !english);
   const alternative = englishIndex?.editions.find(
     (item) => item.editionId === englishIndex.latestAvailableEditionId && item.editionId !== currentId
   );
-  const fallbackLocation = new URL(location);
-  // A story in the requested issue does not necessarily exist in a different issue.
-  if (outlookDate(location.hash) === null && !["#archive", "#upcoming", "#catchup", "#content"].includes(location.hash))
-    fallbackLocation.hash = "";
 
   return (
     <ReadingFrame
@@ -446,46 +303,22 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
       }
       navigation={
         edition && (
-          <nav aria-label={t("主导航", "Main navigation")}>
-            {[
-              ["content", t("内容", "News")],
-              ["upcoming", t("日历", "Calendar")],
-              ["outlook", t("风向", "Outlook")],
-              ["archive", t("往期", "Archive")],
-            ].map(([id, name]) => (
-              <a
-                key={id}
-                href={catchupOpen ? catchupExitHref(location.search, id) : `#${id}`}
-                onClick={(event) => {
-                  if (
-                    event.defaultPrevented ||
-                    event.button !== 0 ||
-                    event.metaKey ||
-                    event.ctrlKey ||
-                    event.shiftKey ||
-                    event.altKey
-                  )
-                    return;
-                  if (!catchupOpen) {
-                    positionSection(id);
-                    return;
-                  }
-                  event.preventDefault();
-                  toggleCatchup(false, id);
-                }}
-                aria-current={!catchupOpen && activeArea === id ? "location" : undefined}
-              >
-                {name}
-              </a>
-            ))}
-          </nav>
+          <SectionNav
+            english={english}
+            catchupOpen={catchupOpen}
+            search={location.search}
+            editionId={edition.id}
+            archiveOffset={archiveOffset}
+            positionSection={positionSection}
+            onExit={(id) => toggleCatchup(false, id)}
+          />
         )
       }
     >
       {!edition ? (
-        <main className="r-loading r-container" id="top" tabIndex={-1} aria-live="polite">
+        <main className="r-loading r-container" id="top" tabIndex={-1}>
           {loadError ? (
-            <div className="r-recovery">
+            <div className="r-recovery" role="alert">
               <h1>{t("暂时无法打开这份简报", "This edition is unavailable")}</h1>
               <p>{loadError}</p>
               <div className="r-recovery-actions">
@@ -498,9 +331,10 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
                 </a>
               </div>
               {english && alternative?.status === "available" && (
-                <a className="r-english-alternative" href={readingLanguageHref(fallbackLocation, alternative.editionId, true)}>
+                <a className="r-english-alternative" href={readingLanguageHref(location, alternative.editionId, true)}>
                   <span>
-                    Latest available English edition · <time>{alternative.editionId.slice(0, 10)}</time>
+                    Latest available English edition ·{" "}
+                    <time dateTime={alternative.editionId.slice(0, 10)}>{alternative.editionId.slice(0, 10)}</time>
                   </span>
                   <strong>{alternative.archiveTitle}</strong>
                   <ArrowRight />
@@ -512,13 +346,13 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
           )}
         </main>
       ) : (
-        <main className="r-container" id="top">
+        <main className="r-container" id="top" tabIndex={-1}>
           {catchupOpen && (
             <Catchup
               index={searchIndex}
               english={english}
               error={searchError}
-              onRetry={() => setSearchRetry((value) => value + 1)}
+              onRetry={retrySearch}
               onClose={() => toggleCatchup(false)}
               onLocationChange={syncLocation}
             />
@@ -537,10 +371,10 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
             {sections.length > 0 && (
               <div className="r-news-layout">
                 <div className="r-news-flow">
-                  {sections.map(({ key, entries }) => (
+                  {sections.map(({ key, id, entries }) => (
                     <section
                       className="r-department"
-                      id={key === "focus" ? "focus-news" : key === "upcoming" ? "release-news" : key}
+                      id={id}
                       tabIndex={-1}
                       aria-label={label(sectionNames[key], english)}
                       key={key}
@@ -555,7 +389,7 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
                 <ReleaseIndex groups={calendarGroups} english={english} />
               </div>
             )}
-            {edition.showcases?.map((showcase) => (
+            {showcases.map(({ group: showcase, rows }) => (
               <section
                 className="r-department r-showcase"
                 id={showcase.id}
@@ -578,31 +412,27 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
                         "Coverage is still being completed, including regional broadcasts and unverified announcements."
                       )}
                 </p>
-                {showcase.entryIds
-                  .map((id) => edition.entries.find((entry) => entry.id === id))
-                  .filter((entry): entry is BriefEntry => Boolean(entry))
-                  .map((entry) =>
-                    entry.showcaseBrief &&
-                    entry.id !== lead?.id &&
-                    edition.showcases?.find((group) => group.entryIds.includes(entry.id))?.id === showcase.id ? (
-                      <Story key={entry.id} entry={entry} editionId={edition.id} english={english} open={openStory} />
-                    ) : (
-                      <p className="r-showcase-link" key={entry.id}>
-                        <a
-                          href={"#" + encodeURIComponent(entry.id)}
-                          aria-haspopup="dialog"
-                          onClick={(event) => openStory(event, entry.id)}
-                        >
-                          {entry.headline}
-                          <ArrowUpRight aria-hidden="true" />
-                        </a>
-                      </p>
-                    )
-                  )}
+                {rows.map(({ entry, full }) =>
+                  full ? (
+                    <Story key={entry.id} entry={entry} editionId={edition.id} english={english} open={openStory} />
+                  ) : (
+                    <p className="r-showcase-link" key={entry.id}>
+                      <a
+                        href={readingHref(edition.id, entry.id, english)}
+                        aria-haspopup="dialog"
+                        onClick={(event) => openStory(event, entry.id)}
+                      >
+                        {listHeadline(entry, english, edition.id)}
+                        <ArrowUpRight aria-hidden="true" />
+                      </a>
+                    </p>
+                  )
+                )}
               </section>
             ))}
 
             <Releases
+              positionSection={positionSection}
               edition={edition}
               groups={calendarGroups}
               calendar={calendar}
@@ -611,7 +441,7 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
               english={english}
               retry={
                 !initialEdition || manifest
-                  ? () => (manifest ? setCalendarRetry((value) => value + 1) : setManifestRetry((value) => value + 1))
+                  ? () => (manifest ? setCalendarRetry((value) => value + 1) : retryManifest())
                   : undefined
               }
             />
@@ -627,7 +457,7 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
               />
             )}
 
-            {manifest && (
+            {manifest && position >= 0 && (
               <nav className="r-pager" aria-label={t("期次导航", "Edition navigation")}>
                 {previous ? (
                   <a href={readingHref(previous.id, undefined, english)}>
@@ -677,12 +507,12 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
               english={english}
               editionId={edition.id}
               editions={archives}
-              manifestState={manifestState}
-              retryManifest={initialEdition ? undefined : () => setManifestRetry((value) => value + 1)}
+              manifestState={manifestState === "ready" && position < 0 ? "error" : manifestState}
+              retryManifest={initialEdition ? undefined : retryManifest}
               searchIndex={searchIndex}
               searchError={searchError}
-              requestSearch={() => setSearchRequested(true)}
-              retrySearch={() => setSearchRetry((value) => value + 1)}
+              requestSearch={requestSearch}
+              retrySearch={retrySearch}
               search={location.search}
               onLocationChange={syncLocation}
             />
@@ -690,17 +520,17 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
             <details className="r-edition-directory" id="edition-directory">
               <summary>
                 {t(`本期 ${edition.entries.length} 条新闻 · 浏览目录`, `${edition.entries.length} stories · Browse contents`)}
-                <CaretDown />
+                <CaretDown aria-hidden="true" />
               </summary>
-              {(sections.length > 0 || Boolean(edition.showcases?.length)) && (
+              {(sections.length > 0 || showcases.length > 0) && (
                 <nav className="r-section-nav" aria-label={t("本期栏目", "Edition sections")}>
-                  {sections.map(({ key, entries }) => (
-                    <a key={key} href={`#${key === "focus" ? "focus-news" : key === "upcoming" ? "release-news" : key}`}>
+                  {sections.map(({ key, id, entries }) => (
+                    <a key={key} href={`#${id}`}>
                       {label(sectionNames[key], english)}
                       <span>{entries.length}</span>
                     </a>
                   ))}
-                  {edition.showcases?.map((showcase) => (
+                  {showcases.map(({ group: showcase }) => (
                     <a key={showcase.id} href={`#${showcase.id}`}>
                       {english ? showcase.titleEn : showcase.title}
                     </a>
@@ -709,14 +539,14 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
               )}
               <nav aria-label={t("本期新闻目录", "Edition contents")}>
                 <ol>
-                  {edition.entries.map((entry) => (
+                  {stories.map((entry) => (
                     <li key={entry.id}>
                       <a
-                        href={"#" + encodeURIComponent(entry.id)}
+                        href={readingHref(edition.id, entry.id, english)}
                         aria-haspopup="dialog"
                         onClick={(event) => openStory(event, entry.id)}
                       >
-                        {entry.headline}
+                        {listHeadline(entry, english, edition.id)}
                       </a>
                     </li>
                   ))}

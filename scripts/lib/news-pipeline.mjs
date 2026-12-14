@@ -77,10 +77,6 @@ export function normalizeHeadline(value = "") {
     .trim();
 }
 
-export function isReviewScoreHeadline(value = "") {
-  return reviewScorePattern.test(stripHtml(value));
-}
-
 export function canonicalUrl(input, base) {
   const url = new URL(input, base);
   if (url.protocol !== "https:") throw new Error("candidate URL must use HTTPS");

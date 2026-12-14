@@ -299,20 +299,6 @@ export const edition: BriefEdition = {
   ],
 };
 
-export const sectionOrder = [
-  { key: "focus", title: "最值得关注" },
-  { key: "releases", title: "今日发售与新上线" },
-  { key: "reviews", title: "新游戏评分" },
-  { key: "news", title: "热点新闻" },
-  { key: "industry", title: "公司与产业动向" },
-  { key: "features", title: "深度文章与专访" },
-  { key: "rumors", title: "泄漏、爆料与传闻" },
-  { key: "observations", title: "延伸观察" },
-  { key: "upcoming", title: "未来15天发售前瞻" },
-  { key: "tracking", title: "仍需追踪" },
-  { key: "search-report", title: "本轮检索说明" },
-] as const;
-
 export const sourceReport = {
   checked: ["IGN", "3DM", "机核", "Steam", "PlayStation Blog", "厂商新闻稿"],
   limited: [

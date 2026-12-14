@@ -7,17 +7,24 @@ import {
   latestBriefUrl,
   loadArchivedEdition,
   loadBriefManifest,
-  loadLatestEdition,
+  loadEnglishLocaleIndex,
+  loadEnglishOverlay,
+  loadPublishedEdition,
   loadSearchIndex,
   manifestUrl,
   searchIndexUrl,
 } from "./briefLoader";
+import { loadLatestEdition } from "./classicLoader";
 import type { BriefManifest, BriefSearchIndex, BriefSearchIndexV2 } from "../types";
 import { loadEnglishSearchIndex } from "./englishLoader";
 import { matchingCatchupTopicKeys, topicLabel } from "../lib/catchup";
 import { JSON_REQUEST_TIMEOUT_MS } from "./fetchJson";
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+function responseFor(value: unknown) {
+  return vi.fn<typeof fetch>().mockImplementation(async () => new Response(JSON.stringify(value)));
+}
 
 const publishedEdition = { ...edition, schemaVersion: 1 as const, sourceReport };
 const manifest: BriefManifest = {
@@ -107,6 +114,25 @@ describe("brief loader", () => {
     expect(result.error).toContain("schemaVersion");
   });
 
+  it("isolates the current reader from the classic fixture on network and validation failures", async () => {
+    const failed = vi.fn<typeof fetch>().mockRejectedValue(new Error("offline"));
+    await expect(loadPublishedEdition(undefined, failed)).rejects.toThrow("offline");
+    await expect(loadPublishedEdition(undefined, responseFor(edition))).rejects.toThrow("schemaVersion");
+    await expect(loadPublishedEdition(undefined, responseFor(publishedEdition))).resolves.toEqual(publishedEdition);
+  });
+
+  it("falls back offline after one bounded classic home request, without starting more network work", async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(() => new Promise<Response>(() => {}));
+    const pending = loadLatestEdition(undefined, fetcher);
+    await vi.advanceTimersByTimeAsync(JSON_REQUEST_TIMEOUT_MS);
+    const classic = await pending;
+    expect(classic.source).toBe("fallback");
+    expect(classic.edition).toBe(edition);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("reads both v1 and v2 search indexes through the current Chinese compatibility view", async () => {
     const v1Fetcher = vi.fn(async () => new Response(JSON.stringify(searchIndex), { status: 200 })) as unknown as typeof fetch;
     const v2Fetcher = vi.fn(async () => new Response(JSON.stringify(searchIndexV2), { status: 200 })) as unknown as typeof fetch;
@@ -167,11 +193,54 @@ describe("brief loader", () => {
     await expect(loadEnglishSearchIndex(undefined, fetcher)).resolves.toEqual({ schemaVersion: 1, updatedAt: "", entries: [] });
   });
 
+  it("uses a published English subject when an older v2 item lacks titleEn", async () => {
+    const item = searchIndexV2.items[0];
+    const copy = { ...item.copy, en: { subject: "Published title", headline: "English headline", summary: "English summary" } };
+    const payload = { ...searchIndexV2, items: [{ ...item, titleEn: undefined, availableLocales: ["zh-CN", "en"], copy }] };
+    const english = await loadEnglishSearchIndex(undefined, responseFor(payload));
+    const chinese = await loadSearchIndex(undefined, responseFor(payload));
+    expect(english.entries[0]).toMatchObject({ titleEn: copy.en.subject, headline: copy.en.headline });
+    expect(chinese.entries[0]).toMatchObject({ titleEn: copy.en.subject, headline: copy["zh-CN"].headline });
+  });
+
+  it("keeps rows searchable when an optional Chinese name is explicitly null", async () => {
+    const item = { ...searchIndexV2.items[0], titleZhCn: null };
+    const result = await loadSearchIndex(undefined, responseFor({ ...searchIndexV2, items: [item] }));
+    expect(result.entries[0].titleEn).toBe(item.titleEn);
+    expect([...matchingCatchupTopicKeys(result.entries, item.titleEn)]).toEqual([item.titleKey]);
+  });
+
+  it("reports unusable indexes as retryable errors instead of a crash or an empty English search", async () => {
+    const item = searchIndexV2.items[0];
+    const invalidV1 = { ...searchIndex, entries: [{ ...searchIndex.entries[0], platforms: [null] }] };
+    await expect(loadSearchIndex(undefined, responseFor(invalidV1))).rejects.toThrow("search index is invalid");
+    for (const invalid of [null, { schemaVersion: 3, items: [] }, { ...searchIndexV2, items: [null] }]) {
+      await expect(loadSearchIndex(undefined, responseFor(invalid))).rejects.toThrow("search index is invalid");
+      await expect(loadEnglishSearchIndex(undefined, responseFor(invalid))).rejects.toThrow("search index is invalid");
+    }
+    const invalidV2 = { ...searchIndexV2, items: [{ ...item, titleKey: {}, date: "2026-09-01" }] };
+    await expect(loadSearchIndex(undefined, responseFor(invalidV2))).rejects.toThrow("search index is invalid");
+  });
+
   it("loads the manifest and selected archive", async () => {
     const manifestFetcher = vi.fn(async () => new Response(JSON.stringify(manifest), { status: 200 })) as unknown as typeof fetch;
     const archiveFetcher = vi.fn(async () => new Response(JSON.stringify(publishedEdition), { status: 200 })) as unknown as typeof fetch;
     await expect(loadBriefManifest(undefined, manifestFetcher)).resolves.toEqual(manifest);
     await expect(loadArchivedEdition(manifest.editions[0], undefined, archiveFetcher)).resolves.toMatchObject({ id: edition.id });
+  });
+
+  it("rejects malformed navigation rows and duplicate identities before rendering", async () => {
+    const row = manifest.editions[0];
+    for (const editions of [[null], [row, row], [{ ...row, period: "daily" }], [{ ...row, date: [row.date] }], [{ ...row, archiveTitle: {} }]]) {
+      await expect(loadBriefManifest(undefined, responseFor({ ...manifest, editions }))).rejects.toThrow("manifest is invalid");
+    }
+    const english = { schemaVersion: 1, locale: "en" };
+    const translation = { editionId: row.id, status: "available", archiveTitle: "Evening Brief | Title" };
+    for (const editions of [[null], [translation, translation], [{ ...translation, archiveTitle: "" }], [{ ...translation, status: "unknown" }]]) {
+      await expect(loadEnglishLocaleIndex(undefined, responseFor({ ...english, editions }))).rejects.toThrow("locale index is invalid");
+    }
+    const unavailable = { ...english, editions: [{ editionId: row.id, status: "unavailable" }] };
+    await expect(loadEnglishLocaleIndex(undefined, responseFor(unavailable))).resolves.toEqual(unavailable);
   });
 
   it("loads an exact archive ID without depending on the manifest", async () => {
@@ -189,11 +258,77 @@ describe("brief loader", () => {
   it("rejects a valid canonical archive belonging to a different edition", async () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => new Response(JSON.stringify(publishedEdition)));
     await expect(loadArchivedEdition({ ...manifest.editions[0], id: "2026-08-22-am" }, undefined, fetcher)).rejects.toThrow("does not match");
+    expect(fetcher).not.toHaveBeenCalled();
     await expect(loadArchivedEdition("2026-08-22-am", undefined, fetcher)).rejects.toThrow("does not match");
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it("guards both manifest paths and locale paths before starting a request", async () => {
+    const fetcher = vi.fn<typeof fetch>();
+    const item = manifest.editions[0];
+    for (const path of ["../latest.json", "archive/2026/08/%2e%2e/latest.json", item.path + "?redirect"]) {
+      await expect(loadArchivedEdition({ ...item, path }, undefined, fetcher)).rejects.toThrow("does not match");
+    }
+    for (const id of ["../latest", "2026-02-29-pm", "2026-12-01-daily/../latest"]) {
+      await expect(loadEnglishOverlay(id, undefined, fetcher)).rejects.toThrow("Invalid archive edition ID");
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(englishOverlayUrl("2028-02-29-daily")).toContain("/2028/02/2028-02-29-daily.json");
+  });
+
+  it("revalidates large payloads while always requesting the current publication and catalogues", async () => {
+    const fetcher = responseFor(searchIndexV2);
+    await loadSearchIndex(undefined, fetcher);
+    await loadEnglishSearchIndex(undefined, fetcher);
+    const archive = responseFor(publishedEdition);
+    await loadArchivedEdition(edition.id, undefined, archive);
+    const overlay = responseFor({ schemaVersion: 1, locale: "en", editionId: edition.id });
+    await loadEnglishOverlay(edition.id, undefined, overlay);
+    const latest = responseFor(publishedEdition);
+    await loadPublishedEdition(undefined, latest);
+    const catalogue = responseFor(manifest);
+    await loadBriefManifest(undefined, catalogue);
+    const locale = responseFor({ schemaVersion: 1, locale: "en", editions: [] });
+    await loadEnglishLocaleIndex(undefined, locale);
+    for (const [, init] of [...fetcher.mock.calls, ...archive.mock.calls, ...overlay.mock.calls]) expect(init?.cache).toBe("no-cache");
+    for (const [, init] of [...latest.mock.calls, ...catalogue.mock.calls, ...locale.mock.calls]) expect(init?.cache).toBe("no-store");
   });
 });
 
 describe("bounded JSON requests", () => {
+  it("retains the caller's exact cancellation reason, including explicit null", async () => {
+    const controller = new AbortController();
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(() => new Promise<Response>(() => {}));
+    const pending = loadBriefManifest(controller.signal, fetcher);
+    controller.abort(null);
+    await expect(pending).rejects.toBeNull();
+    await expect(loadBriefManifest(controller.signal, fetcher)).rejects.toBeNull();
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it("does not hand a resolved body to a reader cancelled in the same turn", async () => {
+    const controller = new AbortController();
+    const reason = new Error("navigated");
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue({
+      ok: true,
+      json: () => ({
+        then(complete: (data: BriefManifest) => void) {
+          complete(manifest);
+          queueMicrotask(() => controller.abort(reason));
+        },
+      }),
+    } as unknown as Response);
+    await expect(loadBriefManifest(controller.signal, fetcher)).rejects.toBe(reason);
+  });
+
+  it("cancels the unread error stream without waiting for cancellation to finish", async () => {
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const body = new ReadableStream({ cancel });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(body, { status: 503 }));
+    await expect(loadBriefManifest(undefined, fetcher)).rejects.toThrow("503");
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it.each(["headers", "body"])("times out a never-settling %s read and cleans up", async (stage) => {
     vi.useFakeTimers();
     const controller = new AbortController();

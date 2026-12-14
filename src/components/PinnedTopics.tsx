@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { PushPin, X } from "@phosphor-icons/react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Check, PushPin, X } from "@phosphor-icons/react";
 import type { CatchupTopic } from "../lib/catchup";
-import { pinnedTopicsKey, pinnedTopicsLimit, readPinnedTopics } from "../lib/pinned-topics";
+import { changePin, pinnedTopicsKey, pinnedTopicsLimit, readPinnedTopics } from "../lib/pinned-topics";
 
 export function PinnedTopics({
   topics,
@@ -10,9 +10,7 @@ export function PinnedTopics({
   activeTopic,
   english,
   onChoose,
-  compact = false,
 }: {
-  compact?: boolean;
   topics: CatchupTopic[];
   counts: Map<string, number>;
   selected?: CatchupTopic;
@@ -24,19 +22,25 @@ export function PinnedTopics({
   const [saved, setSaved] = useState(readPinnedTopics);
   const section = useRef<HTMLElement>(null);
   const removedFocusIndex = useRef<number | undefined>(undefined);
+  const labels = useMemo(() => new Map(topics.map(({ key, label }) => [key, label])), [topics]);
+
   useLayoutEffect(() => {
     const index = removedFocusIndex.current;
     if (index === undefined) return;
     removedFocusIndex.current = undefined;
     const buttons = section.current?.querySelectorAll<HTMLButtonElement>(".cu-pin-topic");
-    const target = buttons?.[Math.min(index, buttons.length - 1)] ?? section.current?.querySelector<HTMLElement>("#cu-pins-title");
-    target?.focus({ preventScroll: true });
+    const target =
+      buttons?.[Math.min(index, buttons.length - 1)] ??
+      section.current?.querySelector<HTMLButtonElement>(".cu-pins-heading button") ??
+      document.getElementById("cu-results-title");
+    target?.focus();
   }, [saved.keys]);
+
   useEffect(() => {
     function sync(event: StorageEvent) {
       try {
-        if (event.storageArea === localStorage && (event.key === pinnedTopicsKey || event.key === null))
-          setSaved(readPinnedTopics());
+        if (event.storageArea !== localStorage || (event.key !== pinnedTopicsKey && event.key !== null)) return;
+        setSaved(readPinnedTopics());
       } catch {
         /* In-memory pins still work when storage is blocked. */
       }
@@ -44,45 +48,32 @@ export function PinnedTopics({
     window.addEventListener("storage", sync);
     return () => window.removeEventListener("storage", sync);
   }, []);
-  function changePin(key: string, remove: boolean) {
-    // Merge an explicit action with the newest tab's value. Never write on mount or sync.
-    const latest = readPinnedTopics();
-    const previous = saved.persistent && latest.persistent ? latest.keys : saved.keys;
-    const keys = remove ? previous.filter((item) => item !== key) : [...new Set([...previous, key])].slice(0, pinnedTopicsLimit);
-    try {
-      localStorage.setItem(pinnedTopicsKey, JSON.stringify(keys));
-      setSaved({ keys, persistent: true });
-    } catch {
-      setSaved({ keys, persistent: false });
-    }
-  }
+
+  if (!selected && !saved.keys.length) return null;
   const pinned = Boolean(selected && saved.keys.includes(selected.key));
-  if (compact && !selected && !saved.keys.length) return null;
-  const emptyCompact = compact && !saved.keys.length;
-  const addLabel = t("设为常看主题", "Pin this topic");
+  const action = pinned ? t("取消常看", "Unpin this topic") : t("设为常看主题", "Pin this topic");
   return (
     <section ref={section} className="cu-pins" aria-labelledby="cu-pins-title">
       <div className="cu-pins-heading">
-        <h2 id="cu-pins-title" tabIndex={-1} className={emptyCompact ? "r-sr-only" : undefined}>
+        <h3 id="cu-pins-title" className={saved.keys.length ? undefined : "r-sr-only"}>
           <PushPin aria-hidden="true" />
           {t("常看主题", "Pinned topics")}
           <span>
             {saved.keys.length}/{pinnedTopicsLimit}
           </span>
-        </h2>
+        </h3>
         {selected && (
           <button
             className="cu-text-button"
-            aria-pressed={pinned}
+            aria-label={action + " · " + selected.label}
             disabled={!pinned && saved.keys.length >= pinnedTopicsLimit}
-            onClick={() => changePin(selected.key, pinned)}
+            onClick={() => setSaved(changePin(saved.keys, selected.key, pinned))}
           >
-            {emptyCompact && <PushPin aria-hidden="true" />}
-            {pinned ? t("取消常看", "Unpin this topic") : addLabel}
+            {!saved.keys.length && <PushPin aria-hidden="true" />}
+            {action}
           </button>
         )}
       </div>
-      {saved.persistent && saved.keys.length > 0 && <p>{t("仅保存在此浏览器", "Saved on this browser only")}</p>}
       {!saved.persistent && (
         <p className="cu-pins-warning" role="status">
           {t(
@@ -91,25 +82,33 @@ export function PinnedTopics({
           )}
         </p>
       )}
-      {!saved.keys.length ? (
-        !compact && <p>{t("先选择一个主题，再将它设为常看。", "Choose a topic above, then pin it here.")}</p>
-      ) : (
+      <span hidden id="cu-pin-scope">
+        {t("所选时间内的报道数", "Stories in the selected period")}
+      </span>
+      {saved.keys.length > 0 && (
         <ul>
-          {saved.keys.map((key) => {
-            const topic = topics.find((item) => item.key === key);
-            const label = topic?.label ?? t(`当前语言未收录：${key}`, `Not indexed in this language: ${key}`);
+          {saved.keys.map((key, index) => {
+            const label = labels.get(key) ?? t(`当前语言未收录：${key}`, `Not indexed in this language: ${key}`);
+            const count = counts.get(key) ?? 0;
+            const active = activeTopic === key;
             return (
               <li key={key}>
-                <button className="cu-pin-topic" aria-pressed={activeTopic === key} onClick={() => onChoose(key)}>
+                <button
+                  className="cu-pin-topic"
+                  aria-pressed={active}
+                  aria-describedby="cu-pin-scope"
+                  onClick={() => onChoose(key)}
+                >
+                  {active && <Check weight="bold" aria-hidden="true" />}
                   <span>{label}</span>
-                  <span className="cu-pin-count">{counts.get(key) ?? 0}</span>
+                  <span className="cu-pin-count">{count}</span>
                 </button>
                 <button
                   className="cu-pin-remove"
                   aria-label={t(`移除常看主题：${label}`, `Unpin topic: ${label}`)}
                   onClick={() => {
-                    removedFocusIndex.current = saved.keys.indexOf(key);
-                    changePin(key, true);
+                    removedFocusIndex.current = index;
+                    setSaved(changePin(saved.keys, key, true));
                   }}
                 >
                   <X aria-hidden="true" />
@@ -119,8 +118,9 @@ export function PinnedTopics({
           })}
         </ul>
       )}
+      {saved.persistent && saved.keys.length > 0 && <p>{t("仅保存在此浏览器", "Saved on this browser only")}</p>}
       {saved.keys.length >= pinnedTopicsLimit && (
-        <p>{t("最多保留12个常看主题；移除一个后可继续添加。", "Keep up to 12 pinned topics. Remove one to add another.")}</p>
+        <p>{t("最多保留12个常看主题。移除一个后可继续添加。", "Keep up to 12 pinned topics. Remove one to add another.")}</p>
       )}
     </section>
   );

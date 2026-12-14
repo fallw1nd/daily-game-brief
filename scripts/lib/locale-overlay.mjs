@@ -86,9 +86,14 @@ export function validateSourceLabels(entry, overlayEntry, context, errors) {
 }
 
 function validateMediaAlts(entry, overlayEntry, context, errors) {
+  const mediaAlts = overlayEntry.mediaAlts ?? [];
+  if (!Array.isArray(mediaAlts)) {
+    errors.push(`${context}.mediaAlts: must be an array`);
+    return;
+  }
   const canonicalAssets = new Set((entry.images ?? []).map((asset) => assetKey(entry.id, asset)));
   const seen = new Set();
-  for (const [index, item] of (overlayEntry.mediaAlts ?? []).entries()) {
+  for (const [index, item] of mediaAlts.entries()) {
     const itemContext = `${context}.mediaAlts[${index}]`;
     if (!isRecord(item)) {
       errors.push(`${itemContext}: must be an object`);

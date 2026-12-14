@@ -136,9 +136,48 @@ describe("reading published outlooks", () => {
     await expect(r.loadOutlook()).rejects.toThrow("published");
   });
 
+  it.each(["missingDate", "unverified", "duplicate", "wrongEdition"] as const)("rejects an untraceable published schedule (%s)", async fault => {
+    const { original } = await checked();
+    const event = original.schedule[0];
+    const source = original.sources[event.ref];
+    if (fault === "missingDate") source.time = "";
+    if (fault === "unverified") source.time = "time_unverified";
+    if (fault === "duplicate") original.schedule.push({ ...event, title: "另一个标题" });
+    if (fault === "wrongEdition") source.editionId = "2026-11-30-daily";
+    await expect(fixture([original]).loadOutlook()).rejects.toThrow(/Invalid (citation|schedule)/);
+  });
+
+  it("keeps dated forecasts distinct from unverified reports and pilot-only coverage tests", async () => {
+    const { original } = await checked();
+    const forecast = original.forecasts[0];
+    Object.assign(forecast, { measure: { direction: "up" } });
+    await expect(fixture([original]).loadOutlook()).rejects.toThrow("Invalid forecast");
+    Reflect.deleteProperty(forecast, "measure");
+    for (const ref of forecast.refs) original.sources[ref].time = "uncertain";
+    await expect(fixture([original]).loadOutlook()).rejects.toThrow("Invalid forecast");
+  });
+
+  it.each(["unrelated", "undated", "shortQuote", "conflict"] as const)("keeps every resolved citation accountable (%s)", async fault => {
+    const { original, after } = await checked();
+    if (fault === "shortQuote") after.reviews[0].quote = "短";
+    else {
+      const ref = fault === "conflict" ? original.forecasts[0].refs[0] : "another";
+      const row = structuredClone(after.sources.new);
+      if (fault === "unrelated") row.topic = "unrelated";
+      if (fault === "undated") row.time = "time_unverified";
+      after.sources[ref] = row;
+      after.reviews[0].refs.push(ref);
+    }
+    const r = fixture([original,after]);
+    await expect(r.loadReview(recent)).rejects.toThrow(/Invalid review|Unrelated review|Conflicting review/);
+    expect((await r.loadOutlook(recent)).end).toBe(recent);
+  });
+
   it("preserves daily filters and language in the legacy link adapter", () => {
     const old = new URL("https://example.org/daily-game-brief/?weekly=" + previous + "&edition=old&backLang=en&q=GTA#p1");
     expect(legacyOutlookHref(old)).toBe("/daily-game-brief/?edition=old&q=GTA&lang=en&view=reading#outlook-" + previous);
+    old.searchParams.set("catchup", "1");
+    expect(legacyOutlookHref(old)).not.toContain("catchup");
     expect(outlookDate(outlookHash(previous))).toBe(previous);
     expect(outlookDate("#outlook")).toBe("latest");
     expect(outlookDate("#archive")).toBeNull();

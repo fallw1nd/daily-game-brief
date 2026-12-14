@@ -76,6 +76,82 @@ describe("ReadingApp request recovery", () => {
     expect(button("重试归档目录")).toBeUndefined();
   });
 
+  it("pins home stories without rerequesting their archive on open, back or forward", async () => {
+    await mount();
+    const link = container.querySelector<HTMLAnchorElement>(".r-lead a[aria-haspopup='dialog']")!;
+    const original = location.href;
+    await act(async () => link.click());
+    const pinned = location.href;
+    const state = history.state;
+    expect(new URL(pinned).searchParams.get("edition")).toBe(edition.id);
+    expect(new URL(link.href).searchParams.get("edition")).toBe(edition.id);
+    expect(location.hash).toBe(link.hash);
+    expect(container.querySelector("dialog[open]")).toBeTruthy();
+    const restore = async (url: string, state: unknown) => {
+      await act(async () => {
+        history.replaceState(state, "", url);
+        window.dispatchEvent(new PopStateEvent("popstate", { state }));
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      });
+    };
+    await restore(original, null);
+    expect(container.querySelector("dialog")).toBeNull();
+    expect(link.isConnected).toBe(true);
+    await restore(pinned, state);
+    expect(container.querySelector("dialog[open]")).toBeTruthy();
+    expect(callsTo("latest.json")).toHaveLength(1);
+    expect(callsTo(edition.id + ".json")).toHaveLength(0);
+    // The same pinned URL without local reader state must use its immutable archive.
+    await restore(pinned, null);
+    expect(callsTo(edition.id + ".json")).toHaveLength(1);
+  });
+
+  it("does not carry an invalid edition through the English topic recovery path", async () => {
+    history.replaceState(null, "", "/daily-game-brief/?lang=en&edition=bad&catchup=1&cuDays=all#catchup");
+    await mount(true);
+    const url = new URL(container.querySelector<HTMLAnchorElement>(".r-recovery-actions a")!.href);
+    expect(url.searchParams.get("edition")).toBeNull();
+    expect(url.searchParams.get("lang")).toBeNull();
+    expect(url.searchParams.get("cuDays")).toBe("all");
+    expect(url.hash).toBe("#catchup");
+    expect(callsTo("latest.json")).toHaveLength(0);
+  });
+
+  it("refocuses an already addressed search without adding duplicate history entries", async () => {
+    history.replaceState(null, "", "/daily-game-brief/#archive");
+    await mount();
+    const search = container.querySelector<HTMLInputElement>("#archive input")!;
+    const trigger = container.querySelector<HTMLButtonElement>(".r-find")!;
+    const archive = container.querySelector<HTMLElement>("#archive")!;
+    archive.scrollIntoView = vi.fn();
+    const before = history.length;
+    for (let i = 0; i < 2; i++) {
+      trigger.focus();
+      await act(async () => trigger.click());
+      expect(document.activeElement).toBe(search);
+    }
+    expect(archive.scrollIntoView).toHaveBeenCalledTimes(2);
+    expect(history.length).toBe(before);
+    expect(callsTo("search-index.json")).toHaveLength(1);
+  });
+
+  it("transfers focus only between navigated sections, never away from a search input", async () => {
+    await mount();
+    const restore = async (id: string) => {
+      await act(async () => {
+        history.replaceState(null, "", "#" + id);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+    };
+    container.querySelector<HTMLElement>("#archive")!.focus();
+    await restore("outlook");
+    expect(document.activeElement?.id).toBe("outlook");
+    const search = container.querySelector<HTMLInputElement>("#archive input")!;
+    await act(async () => search.focus());
+    await restore("upcoming");
+    expect(document.activeElement).toBe(search);
+  });
+
   it("renders latest content despite manifest failure and retries only navigation", async () => {
     const otherwise = fetcher.getMockImplementation()!;
     let fail = true;
@@ -93,6 +169,25 @@ describe("ReadingApp request recovery", () => {
     expect(container.querySelector(".r-archive-list a")).not.toBeNull();
     expect(callsTo("latest.json")).toHaveLength(1);
     expect(callsTo("manifest.json")).toHaveLength(2);
+  });
+
+  it("does not claim both pager boundaries when the manifest lags behind latest", async () => {
+    const otherwise = fetcher.getMockImplementation()!;
+    let stale = true;
+    fetcher.mockImplementation(async (input, init) =>
+      String(input).endsWith("manifest.json") && stale ? json({
+        ...manifest, latest: oldEdition.id, editions: [{...oldEdition, path: `archive/2026/09/${oldEdition.id}.json`}],
+      }) : otherwise(input, init));
+    await mount();
+    const lead = container.querySelector(".r-lead");
+    expect(lead?.textContent).toContain(edition.archiveTitle);
+    expect(container.querySelector(".r-pager")).toBeNull();
+    expect(container.textContent).not.toContain("已是最早一期");
+    stale = false;
+    await act(async () => button("重试归档目录").click());
+    expect(container.querySelector(".r-lead")).toBe(lead);
+    expect(container.querySelector(".r-pager")).not.toBeNull();
+    expect(callsTo("latest.json")).toHaveLength(1);
   });
 
   it("opens a historical deep link while optional navigation hangs, without requesting latest", async () => {
@@ -319,14 +414,16 @@ describe("ReadingApp request recovery", () => {
     window.history.replaceState(null, "", `/daily-game-brief/?edition=${oldEdition.id}`);
     await mount();
     expect(container.querySelector(".r-lead")).toBeNull();
-    expect(container.textContent).toContain("does not match the requested edition");
+    expect(container.textContent).toContain("无法核对该期归档");
+    expect(container.textContent).not.toContain("/data/archive/");
   });
 
   it("rejects a malformed deep link without fetching archive or latest content", async () => {
     window.history.replaceState(null, "", "/daily-game-brief/?edition=..%2Flatest");
     await mount();
     expect(container.querySelector(".r-lead")).toBeNull();
-    expect(container.textContent).toContain("Invalid archive edition ID");
+    expect(container.textContent).toContain("期次链接无效");
+    expect(container.textContent).not.toContain("../latest");
     expect(callsTo("latest.json")).toHaveLength(0);
     expect(fetcher.mock.calls.some(([url]) => String(url).includes("/archive/"))).toBe(false);
   });

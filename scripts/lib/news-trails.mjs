@@ -69,7 +69,7 @@ export function sourceKey(url) {
 
 // Reconstructible per-story projection. Only the small 'base' plus selected
 // reasons and dates ever reach the cache. Body and URLs stay in the archive.
-export function projectTrail({ editionId, entryId, date, lead, entry }) {
+export function trailIdentity({ editionId, entryId, date, lead, entry }) {
   const title = entry.title ?? {};
   const topic = trailTopic(title.title_key?.trim()) || `entry:${editionId}/${entryId}`;
   const kind = newsKind(entry);
@@ -77,13 +77,22 @@ export function projectTrail({ editionId, entryId, date, lead, entry }) {
   const timeStatus = entry.time_status ?? "unknown";
   const stamp = digest(JSON.stringify([title, entry.headline, entry.summary, entry.sources, entry.beijingTime,
     entry.eventKey, entry.section, factStatus, timeStatus, entry.tracking, lead, entry.releaseType]));
-  const base = { editionId, entryId, date, topic, kind, factStatus, timeStatus, stamp };
-  const hints = scheduleHints(`${entry.headline ?? ""}\n${entry.summary ?? ""}`, date);
+  return { editionId, entryId, date, topic, kind, factStatus, timeStatus, stamp };
+}
+
+export function trailDates({ entry, date }) {
+  return scheduleHints(`${entry.headline ?? ""}\n${entry.summary ?? ""}`, date);
+}
+
+export function projectTrail(story, hints = trailDates(story)) {
+  const base = trailIdentity(story);
+  const { entry, lead } = story;
+  const title = entry.title ?? {};
   return {
     base, lead, ...hints,
-    title: [...(title.title_zh_cn || title.title_en || topic)].slice(0, 48).join(""),
+    title: [...(title.title_zh_cn || title.title_en || base.topic)].slice(0, 48).join(""),
     tracked: entry.tracking === true,
-    uncertain: factStatus === "unconfirmed" || factStatus === "unknown" || entry.section === "rumors",
+    uncertain: base.factStatus === "unconfirmed" || base.factStatus === "unknown" || entry.section === "rumors",
     urls: (entry.sources ?? []).map(source => sourceKey(source.url)).filter(Boolean),
     headlineKey: entry.headline ? digest(clean(entry.headline)) : null,
   };
@@ -191,14 +200,16 @@ function boundedSnapshot(asOf, revision, scanned, eligible, ranked) {
 
 export async function buildNewsTrails(archive, asOf = archive.latest) {
   const topics = new Map();
+  const relevant = day => dueSoon(day, asOf, trailPolicy.lookAheadDays) || reviewThisWeek(day, asOf, trailPolicy.recentDays);
   let scanned = 0;
   for await (const story of archive.stories({ asOf })) {
     scanned++;
-    const row = projectTrail(story);
-    // An old story can wake up months later without occupying a permanent slot.
+    // Old dates can still wake up. Check both appointments and withdrawals
+    // before doing the heavier ranking work (source URLs, headlines and hashes).
+    const hints = trailDates(story);
     if (dayGap(asOf, story.date) >= trailPolicy.historyDays
-        && ![...row.dates, ...row.withdrawn].some(d =>
-          dueSoon(d, asOf, trailPolicy.lookAheadDays) || reviewThisWeek(d, asOf, trailPolicy.recentDays))) continue;
+        && !hints.dates.some(relevant) && !hints.withdrawn.some(relevant)) continue;
+    const row = projectTrail(story, hints);
     if (!topics.has(row.base.topic)) topics.set(row.base.topic, []);
     topics.get(row.base.topic).push(row);
   }

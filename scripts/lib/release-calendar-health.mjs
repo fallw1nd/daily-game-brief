@@ -248,9 +248,6 @@ export function updateCalendarHealth(previous, report, options = {}) {
   };
 }
 
-/** Alias for callers that describe the operation as a ledger merge. */
-export const mergeCalendarHealth = updateCalendarHealth;
-
 /**
  * Return descriptive recent signals for same-platform fallback ordering.
  * No score is produced and this function never declares platform coverage.

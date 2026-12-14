@@ -9,6 +9,7 @@ export interface ArchiveFilters {
 }
 
 function readLimit(value: string | null, initial: number) {
+  if (!value || !/^\d+$/.test(value)) return initial;
   const count = Number(value);
   return Number.isSafeInteger(count) && count >= initial ? count : initial;
 }
@@ -18,7 +19,7 @@ export function readArchiveFilters(search: string): ArchiveFilters {
   const month = params.get("month") ?? "";
   return {
     query: params.get("q") ?? "",
-    month: /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : "",
+    month: /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : "",
     editionLimit: readLimit(params.get("editions"), initialEditions),
     resultLimit: readLimit(params.get("results"), pageSize),
   };

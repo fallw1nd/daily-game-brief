@@ -24,16 +24,16 @@ Maintain accessible dark/light themes with persistent keyboard-operable switchin
 Keep top navigation to `内容`, `日历`, and `归档`. Use `DAILY EDITION` as the nonnumeric masthead eyebrow and show `NO.###` only once in top chrome. Let edition H1 titles use the full available width and remain single-line when they fit. Reserve inset space for archive selection rails so they never overlap issue or date text.
 
 
-## ReadingApp refinement (2026-10-03)
+## Daily reader
 
-The default ReadingApp now uses the selected accent for the entire interface, with supporting tones derived from that accent, neutral paper surfaces, and shared motion tokens. Calendar, overview, evidence panels and section rules must follow the selected hue; do not introduce a fixed second decorative hue. Supporting text uses 85% accent mixed with 15% ink; supporting surfaces use a restrained 6% wash. Status colours may remain independent only when they convey an explicit semantic state. Its current palette supersedes the classic numeric colours above for this view only. See [the design rationale and verification](VISUAL_UPGRADE_20261003.md). Keep motion optional through reduced-motion preferences and preserve visible content before observer callbacks.
+The default reader uses neutral paper, ink, one selected accent and a 6% accent wash. Reserve independent warning colours for factual status. Follow system light or dark mode until a reader makes a choice. The [October design notes](VISUAL_UPGRADE_20261003.md) describe the earlier palette. Use [the current front page](FRONT_PAGE.md) for layout and interaction checks. Content must be available before observer callbacks.
 
-ReadingApp additionally offers PS classic blue, Switch red, Xbox green and Candy pink. These are platform-inspired reader themes with accessible light/dark text variants, not uniform brand-colour fills. The pink swatch is soft candy pink; foregrounds deepen on light surfaces. All nine options drive supporting regions and persist locally. Keep the settings panel scrollable on short screens.
+The daily reader includes PS蓝, NS红, XBOX绿 and 糖果粉 alongside 朱砂红, 深海蓝, 松林绿, 暮光紫 and 蔷薇红. The nine colour options reflow from three columns to one as space narrows. Provide a checkmark, a separate focus outline and a scrollable settings panel. Opening the five-colour classic view preserves the saved daily preference.
 
-## Loading screen (2026-10-06)
+## Loading and motion
 
-Use one compact paper-sheet mark, clear loading text and an indeterminate accent rule across the initial HTML, lazy module and edition-data loading states. Reuse ReadingApp theme/accent tokens and saved preferences; never show invented percentages or delay ready content to finish an animation. Paper/rule motion is subtle, stops after six paper cycles, and is disabled under reduced motion. After ten seconds, show a plain slow-connection message. Keep existing failure/retry states and load completion behavior. Both Chinese and English copy must fit 320px screens.
+Keep one paper mark and a short translated status across the initial HTML, route and edition loading states. Present the content as soon as it is ready. Each loading state runs two 2.2-second paper cycles, with a final line delay of 200ms, and four 1.1-second scans. Keep a line available for the slow-connection notice after ten seconds. Respect reduced motion and keep the retry action usable at 320px. Classic entrance effects use CSS and a one-time observer on section rules.
 
-## Reader chrome adjustment (2026-10-03)
+## Reader chrome
 
-The user's revised preference supersedes the earlier above-lead directory placement: keep the edition date/number at the top, with no edition-details shortcut. Place the complete directory near the bottom, beside the edition-details disclosure; both start collapsed. Readers explicitly expand either disclosure when needed. Accent labels use PS蓝, NS红, XBOX绿 and three-character descriptive names 暖阳橙、深海蓝、松林绿、暮光紫、蔷薇红、糖果粉. Internal accent IDs and saved preferences are unchanged.
+Keep the date and issue number visible above the headlines. Use 内容, 日历, 风向 and 往期 for the four daily anchors. Keep search within direct reach on mobile. Place the complete directory and edition notes near the bottom, initially collapsed. The menu shortcut opens and focuses the directory.

@@ -1,19 +1,57 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { JSDOM } from "jsdom";
 import { beforeAll, describe, expect, it } from "vitest";
+import { accents } from "../src/lib/reading-preferences.ts";
 
+let readerStyles;
 let styles;
 let localeStyles;
 let editorialMotion;
 let englishApp;
 
 beforeAll(async () => {
-  [styles, localeStyles, editorialMotion, englishApp] = await Promise.all([
+  [readerStyles, styles, localeStyles, editorialMotion, englishApp] = await Promise.all([
+    readFile(resolve("src/press/base.css"), "utf8"),
     readFile(resolve("src/styles.css"), "utf8"),
     readFile(resolve("src/locale.css"), "utf8"),
     readFile(resolve("src/lib/useEditorialMotion.ts"), "utf8"),
     readFile(resolve("src/EnglishApp.tsx"), "utf8"),
   ]);
+});
+
+describe("first paint before the reader starts", () => {
+  it.each([
+    ["dark", undefined, "dark"],
+    ["light", "dark", "dark"],
+    ["dark", "light", "light"],
+    ["light", undefined, "light"],
+  ])("matches the document theme (system %s, saved %s)", async (system, saved, theme) => {
+    const html = await readFile(resolve("index.html"), "utf8");
+    // Parsing can yield after the loader is visible but before the body script runs.
+    const partial = html.slice(0, html.indexOf("<script>", html.indexOf("<body>")));
+    const { window } = new JSDOM(partial, {
+      url: "https://example.org/daily-game-brief/",
+      runScripts: "dangerously",
+      beforeParse(win) {
+        win.matchMedia = () => ({ matches: system === "dark" });
+        if (saved) win.localStorage.setItem("brief-theme", saved);
+      },
+    });
+    try {
+      const doc = window.document;
+      const style = doc.createElement("style");
+      style.textContent = readerStyles;
+      doc.head.appendChild(style);
+      const boot = doc.querySelector(".r-bootstrap");
+      expect(doc.documentElement.dataset.theme).toBe(theme);
+      expect(window.getComputedStyle(boot).getPropertyValue("--r-page")).toBe(
+        doc.querySelector('meta[name="theme-color"]').content,
+      );
+    } finally {
+      window.close();
+    }
+  });
 });
 
 describe("pending marker layout", () => {
@@ -112,8 +150,8 @@ describe("calendar cover rails and edition navigation", () => {
     expect(styles).toMatch(/\.upcoming-item \.media-slot--aspect-portrait\s*\{[^}]*width:\s*80px/s);
     expect(styles).toMatch(/\.edition-pager\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/s);
     expect(styles).toMatch(/@media \(max-width: 820px\)[\s\S]*?\.edition-pager\s*\{[^}]*grid-template-columns:\s*1fr/s);
-    expect(englishApp).toContain('ariaLabel="Edition navigation"');
-    expect(englishApp).toContain("englishEditionSequence");
+    // The English link sequence is exercised on the rendered pager in ClassicNavigation.test.tsx.
+    expect(styles).toContain(".edition-pager__item--next");
   });
 });
 
@@ -133,6 +171,31 @@ describe("accessible theme and interaction tokens", () => {
     return (light + 0.05) / (dark + 0.05);
   };
 
+  it("keeps the reader's accent and small text readable on all three paper surfaces", () => {
+    const { window } = new JSDOM('<div class="reading-app"></div>');
+    try {
+      const style = window.document.createElement("style");
+      style.textContent = readerStyles;
+      window.document.head.appendChild(style);
+      const app = window.document.querySelector(".reading-app");
+      for (const theme of ["light", "dark"]) {
+        app.dataset.theme = theme;
+        for (const accent of accents) {
+          app.dataset.accent = accent;
+          const computed = window.getComputedStyle(app);
+          const color = (key) => computed.getPropertyValue("--r-" + key).trim();
+          for (const text of ["ink", "secondary", "muted", "accent", "warning"]) {
+            for (const bg of ["page", "raised", "surface"]) {
+              expect(contrast(color(text), color(bg)), [theme, accent, text, bg].join(" ")).toBeGreaterThanOrEqual(4.5);
+            }
+          }
+        }
+      }
+    } finally {
+      window.close();
+    }
+  });
+
   it("keeps every accent text token AA-safe across its theme surfaces", () => {
     const darkAccentInk = ["#ec5d12", "#7ca5ff", "#4dd9a7", "#c58aff", "#ff8fc7"];
     const darkSurfaces = ["#000000", "#171614", "#24211f", "#10100f", "#1c1815"];
@@ -143,7 +206,9 @@ describe("accessible theme and interaction tokens", () => {
       expect(styles.toLowerCase()).toContain(foreground);
       for (const background of darkSurfaces) expect(contrast(foreground, background)).toBeGreaterThanOrEqual(4.5);
     }
-    for (const foreground of lightAccentInk) {
+    const mutedInk = styles.match(/--paper-700:\s*(#[a-f0-9]{6})/i)?.[1];
+    expect(mutedInk).toBeDefined();
+    for (const foreground of [...lightAccentInk, mutedInk]) {
       expect(styles.toLowerCase()).toContain(foreground);
       for (const background of lightSurfaces) expect(contrast(foreground, background)).toBeGreaterThanOrEqual(4.5);
     }
@@ -159,11 +224,10 @@ describe("accessible theme and interaction tokens", () => {
     expect(styles).toMatch(/\.search-field > div:focus-within\s*\{[^}]*outline:\s*2px solid var\(--focus-ring\)/s);
   });
 
-  it("uses a one-time accent signal and exposes the accent picker in English", () => {
+  it("uses a one-time accent signal and the shared picker in English", () => {
     expect(styles).toMatch(/\.accent-signal::after\s*\{[^}]*animation:\s*signal-scan[^}]*1 both/s);
     expect(styles).not.toMatch(/signal-scan[^;}]*infinite/);
-    expect(englishApp).toContain('className="accent-picker"');
-    expect(englishApp).toContain('window.localStorage.setItem("brief-accent", accent)');
+    expect(englishApp).toMatch(/<ClassicTopbar [^>]*english/);
   });
 
   it("uses shared semantic typography, spacing, and motion tokens", () => {
@@ -186,12 +250,14 @@ describe("accessible theme and interaction tokens", () => {
 });
 
 describe("shared editorial motion", () => {
-  it("uses one reduced-motion-aware hook for restrained media and rule reveals", () => {
-    expect(editorialMotion).toContain("prefers-reduced-motion: reduce");
-    expect(editorialMotion).toContain(".lead-story > .media-slot");
+  it("only reveals media and section rules under no-preference, with one observer per edition", () => {
+    const motion = styles.match(/@media \(prefers-reduced-motion: no-preference\) \{([\s\S]*?)\n\}/)?.[1];
+    expect(motion).toMatch(/\.lead-story > \.media-slot\s*\{\s*animation:\s*classic-photo/);
+    expect(motion).toMatch(/\.section-header\[data-seen\]::after\s*\{[^}]*animation:\s*classic-rule/);
+    expect(motion).not.toContain("infinite");
     expect(editorialMotion).toContain(".section-header");
-    expect(editorialMotion).toContain("clearProps:");
-    expect(editorialMotion).toContain("y: 8");
+    expect(editorialMotion).toContain("observer.unobserve(entry.target)");
+    expect(editorialMotion).toContain("observer.disconnect()");
     expect(editorialMotion).not.toContain('toArray<HTMLElement>(".reveal-row")');
   });
 });

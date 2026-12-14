@@ -27,4 +27,15 @@ describe("calendar title presentation", () => {
   it("renders English only in English view even before projection", () => {
     expect(calendarTitle(title(), true)).toEqual({ primary: "Original Game" });
   });
+  it("keeps a Japanese original or a sole Chinese name when no English title exists", () => {
+    const value = {
+      title_key: "wiz-generation", title_ja: "ウィズジェネレーション",
+      title_zh_status: "provisional_translation" as const, title_zh_cn:"维兹世代（ウィズジェネレーション，暂译）",
+    };
+    expect(calendarTitle(value)).toEqual({primary:"维兹世代",original:value.title_ja,originalLang:"ja"});
+    expect(calendarTitle(value,true)).toEqual({primary:value.title_ja,primaryLang:"ja"});
+    const chinese = { title_key:"game",title_zh_status:"official_simplified" as const,title_zh_cn:"中文游戏" };
+    expect(calendarTitle(chinese)).toEqual({primary:"中文游戏"});
+    expect(calendarTitle(chinese,true)).toEqual({primary:"Title unavailable"});
+  });
 });

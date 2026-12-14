@@ -138,7 +138,7 @@ describe("reading sample", () => {
     expect(document.querySelector("#direct")?.textContent).toContain("尚在补齐");
     expect(document.querySelectorAll(`article[id="${brief.id}"]`)).toHaveLength(1);
     expect(document.querySelectorAll(`article[id="${value.leadEntryId}"]`)).toHaveLength(1);
-    expect(document.querySelector(`#regional-direct a[href="#${brief.id}"]`)).not.toBeNull();
+    expect(document.querySelector(`#regional-direct a[href$="#${brief.id}"]`)).not.toBeNull();
   });
 
   it("keeps orphan showcase briefs readable when optional group metadata is absent", () => {
@@ -301,7 +301,7 @@ describe("reading sample", () => {
 
   it("does not silently show Chinese content when the requested English overlay is unavailable", async () => {
     vi.spyOn(loaders, "loadBriefManifest").mockResolvedValue(manifest);
-    vi.spyOn(loaders, "loadLatestEdition").mockResolvedValue({ edition, source: "remote" });
+    vi.spyOn(loaders, "loadPublishedEdition").mockResolvedValue(edition);
     vi.spyOn(loaders, "loadEnglishLocaleIndex").mockResolvedValue({ schemaVersion: 1, locale: "en", updatedAt: edition.generatedAt, latestCanonicalEditionId: edition.id, latestAvailableEditionId: null, editions: [] });
     const overlay = vi.spyOn(loaders, "loadEnglishOverlay");
     vi.spyOn(englishLoader, "loadEnglishSearchIndex").mockResolvedValue(search);
@@ -516,6 +516,7 @@ describe("topic history navigation", () => {
     document.body.innerHTML = '<div id="root"></div>';
     root = createRoot(document.getElementById("root")!);
     await act(async () => root!.render(<ReadingApp initialEdition={edition} initialManifest={manifest} initialSearchIndex={search} />));
+    await act(async () => { await vi.dynamicImportSettled(); });
     const select = document.querySelector<HTMLSelectElement>(".cu select")!;
     await act(async () => { select.value = "title:archive"; select.dispatchEvent(new Event("change", { bubbles: true })); });
     const href = document.querySelector<HTMLAnchorElement>('.r-controls a[lang="en"]')!.href;

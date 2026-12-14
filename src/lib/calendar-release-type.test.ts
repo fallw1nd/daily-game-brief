@@ -3,6 +3,9 @@ import { calendarReleaseType } from "./calendar-release-type";
 
 describe("calendar release type presentation", () => {
   it.each([
+    ["launch", "发售", "Launch"],
+    ["port", "移植版", "Port"],
+    ["platform launch", "平台版发售", "Platform launch"],
     ["game_launch", "游戏发售", "Game launch"],
     ["early_access_launch", "抢先体验上线", "Early Access launch"],
     ["season_update", "赛季更新", "Season update"],

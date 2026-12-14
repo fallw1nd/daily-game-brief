@@ -112,13 +112,16 @@ describe("weekly issues", () => {
   it("isolates real issues from simulations and refuses unsafe links or images", async () => {
     const pilot = await catalog.readWeekly(sample);
     expect(catalog.weeklyCatalog({ "../pilots/2026-12-13.json": async () => pilot }).weeklyDates).toEqual([]);
-    const regular = { ...structuredClone(pilot), mode: "ai" as const };
+    const mislabeled = { ...structuredClone(pilot), mode: "ai" as const };
+    await expect(catalog.weeklyCatalog({ "../editions/2026-12-13.json": async () => mislabeled })
+      .readWeekly(sample)).rejects.toThrow("Invalid review");
+    const regular = structuredClone((await import("../../weekly/editions/2026-12-13.json")).default) as catalog.WeeklyIssue;
     const release = catalog.weeklyCatalog({
       "../pilots/2026-12-06.json": async () => pilot,
       "../editions/2026-12-13.json": async () => regular,
     });
     expect(release.weeklyDates).toEqual([sample]);
-    await expect(release.readWeekly(sample)).resolves.toMatchObject({ mode: "ai" });
+    await expect(release.readWeekly(sample)).resolves.toMatchObject({ mode: "editorial" });
     await expect(release.readWeekly("2026-12-06")).rejects.toThrow("Unknown issue");
     regular.image!.sourceUrl = "javascript:alert(0)";
     await expect(release.readWeekly(sample)).rejects.toThrow("Invalid image");
@@ -164,5 +167,46 @@ describe("weekly issues", () => {
     await act(async () => element("main button").click());
     expect(load).toHaveBeenNthCalledWith(2, sample);
     expect(element("main h1").textContent).toBe(issue.highlights[0].title);
+  });
+
+  it("follows same-document prediction fragments and closes the current reference with Escape", async () => {
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { value: vi.fn(), configurable: true });
+    try {
+      await open("weekly="+sample);
+      history.replaceState(null,"","#p2");
+      await act(async () => {window.dispatchEvent(new HashChangeEvent("hashchange"));});
+      expect(document.activeElement?.id).toBe("p2");
+      const details = element<HTMLDetailsElement>("#p2 details");
+      expect(details.open).toBe(true);
+      const source = details.querySelector("a")!;
+      source.focus();
+      await act(async () => {source.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));});
+      await act(async () => { await new Promise(requestAnimationFrame); });
+      expect(details.open).toBe(false);
+      expect(document.activeElement).toBe(details.querySelector("summary"));
+    } finally { Reflect.deleteProperty(HTMLElement.prototype,"scrollIntoView"); }
+  });
+
+  it("preserves uncertainty and fact grades in legacy source lists", async () => {
+    const issue = structuredClone(await catalog.readWeekly(sample));
+    const [lead, next] = issue.highlights;
+    Object.assign(issue.sources[lead.refs[0]], { grade: "unconfirmed", rumor: true, time: "uncertain" });
+    Object.assign(issue.sources[next.refs[0]], { grade: "multi_source_verified", rumor: false, time: "verified" });
+    vi.spyOn(catalog, "readWeekly").mockResolvedValueOnce(issue);
+    await open("weekly=" + sample);
+    expect([...element(".ww-lead .ww-meta").querySelectorAll(".r-warning")].map(row => row.textContent))
+      .toEqual(["未经证实", "时间待核"]);
+    expect(element(".ww-news .ww-meta").textContent).toContain("多源核实");
+  });
+
+  it("keeps archive filters on week switches without leaking unrelated parameters", async () => {
+    await open("weekly=latest&edition=old&backLang=en&q=Steam&month=2026-11&results=24&unknown=hidden");
+    const daily = element<HTMLAnchorElement>(".r-header nav a");
+    const earlier = element<HTMLAnchorElement>('[aria-label="上一期周刊"]');
+    for (const href of [daily.href,earlier.href]) {
+      expect(href).toContain("q=Steam&month=2026-11&results=24");
+      expect(href).not.toContain("unknown");
+    }
+    expect(element(".r-skip").getAttribute("href")).toBe("#lead");
   });
 });

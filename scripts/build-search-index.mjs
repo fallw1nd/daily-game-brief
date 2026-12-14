@@ -1,24 +1,17 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { splitNews } from "./lib/archive-news.mjs";
-import { buildEnglishLocaleIndex } from "./lib/locale-index.mjs";
+import { readEnglishEdition } from "./lib/locale-index.mjs";
 
 const dataRoot = resolve("public/data");
 const manifest = JSON.parse(await readFile(resolve(dataRoot, "manifest.json"), "utf8"));
 if (!Array.isArray(manifest.editions)) throw new Error("manifest editions must be an array");
 
-const localeIndex = await buildEnglishLocaleIndex({ write: false });
-const localeByEdition = new Map(localeIndex.editions.map((item) => [item.editionId, item]));
 const items = [];
 
 for (const manifestItem of [...manifest.editions].sort((a, b) => b.id.localeCompare(a.id))) {
-  const edition = JSON.parse(await readFile(resolve(dataRoot, manifestItem.path), "utf8"));
-  const localeState = localeByEdition.get(edition.id);
-  let overlayByEntry = new Map();
-  if (localeState?.status === "available" && localeState.path) {
-    const overlay = JSON.parse(await readFile(resolve(dataRoot, localeState.path), "utf8"));
-    overlayByEntry = new Map((overlay.entries ?? []).map((entry) => [entry.entryId, entry]));
-  }
+  const { canonical: edition, overlay } = await readEnglishEdition(manifestItem, manifest.updatedAt);
+  const overlayByEntry = new Map(overlay?.entries.map(entry => [entry.entryId, entry]));
   for (const { entry, editionId, entryId, date } of splitNews(edition)) {
     const english = overlayByEntry.get(entryId);
     items.push({

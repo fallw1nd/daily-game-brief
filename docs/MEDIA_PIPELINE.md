@@ -69,3 +69,9 @@ The tool:
 - records a specific unavailable reason instead of forcing a mismatch.
 
 A media failure must not block a valid Canonical edition or alter facts. Verified media found later may revise only media state/assets for that same edition.
+
+## Front-page list previews
+
+During a production build, `scripts/lib/reader-thumbnails.mjs` uses the existing Sharp dependency on local editorial images in the latest Chinese and latest readable English issues. The reader references the smaller files through a Vite virtual module. Eligible previews preserve aspect ratio, are at most 480px wide, use WebP quality 84 and must be smaller than the original.
+
+The build emits hashed assets only. Keep canonical JSON, source attribution, credits, alt text and original media unchanged. The lead, article detail, calendar and offline weekly reader retain their originals. Missing previews fall back once to the original. Development and older issues work with no preview map.

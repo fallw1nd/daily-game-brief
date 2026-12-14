@@ -6,6 +6,7 @@ const { metadata } = vi.hoisted(() => ({ metadata: {} as Record<string, unknown>
 vi.mock("../generated/calendar-focus.json", () => ({ default: metadata }));
 import { calendarSnapshot, resolveCalendarFocus, useCalendarFocus } from "../lib/calendar-focus";
 import { CalendarFocusControl } from "./CalendarFocusControl";
+import { Releases } from "../press/Releases";
 import ReadingApp from "../ReadingApp";
 import fixture from "../../public/data/archive/2026/09/2026-09-07-daily.json";
 import type { BriefEdition, BriefManifest, UpcomingEntry } from "../types";
@@ -42,6 +43,63 @@ describe("calendar focus", () => {
     await act(async () => root.render(<ReadingApp initialEdition={{ ...edition, id: "archive" }} initialManifest={manifest} />));
     expect(document.querySelectorAll(".r-calendar-item")).toHaveLength(2);
     expect(document.querySelector(".calendar-focus-control")).toBeNull();
+  });
+
+  it.each(["1", "0"])("only replaces a release permalink hidden by collapsing the calendar (record %s)", async (id) => {
+    const prior = location.href;
+    const state = history.state;
+    Object.assign(metadata, valid());
+    await render();
+    const edition = { ...fixture, id: "latest", upcoming: items } as BriefEdition;
+    const manifest = { schemaVersion: 1, updatedAt: "now", latest: "latest", editions: [] } as BriefManifest;
+    try {
+      Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+      history.replaceState({ keep: 7 }, "", "?edition=latest&month=2026-11#release-" + id);
+      const length = history.length;
+      await act(async () => root.render(<ReadingApp initialEdition={edition} initialManifest={manifest} />));
+      const toggle = document.querySelector<HTMLButtonElement>(".calendar-focus-control button")!;
+      expect(document.activeElement?.id).toBe("release-" + id);
+      if (id === "0") await act(async () => toggle.click());
+      toggle.focus();
+      await act(async () => toggle.click());
+      expect(document.querySelectorAll(".r-calendar-item")).toHaveLength(1);
+      expect(location.hash).toBe(id === "1" ? "#upcoming" : "#release-0");
+      expect(location.search).toBe("?edition=latest&month=2026-11");
+      expect(history.state).toEqual({ keep: 7 });
+      expect(history.length).toBe(length);
+      expect(document.activeElement).toBe(toggle);
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+      history.replaceState(state, "", prior);
+    }
+  });
+
+  it("preserves the open evidence, DOM identity and focus when a delayed manifest filters the linked card", async () => {
+    const prior = location.href;
+    const state = history.state;
+    const rows = [items[0], { ...items[1], note: "已公布日期" }];
+    const edition = { ...fixture, id: "latest", upcoming: rows } as BriefEdition;
+    Object.assign(metadata, valid());
+    const positionSection = vi.fn();
+    function Pinned({ latest }: { latest?: string }) {
+      const focus = useCalendarFocus(rows, edition.id, latest);
+      return <Releases edition={edition} focus={focus} groups={focus.cards} state="ready" english={false} positionSection={positionSection} />;
+    }
+    await render();
+    try {
+      history.replaceState(null, "", "?edition=latest#release-1");
+      await act(async () => root.render(<Pinned />));
+      const summary = document.querySelector<HTMLElement>("#release-1 summary")!;
+      summary.focus();
+      await act(async () => summary.click());
+      await act(async () => root.render(<Pinned latest="latest" />));
+      expect(document.querySelector("#release-1 details[open] summary")).toBe(summary);
+      expect(document.activeElement).toBe(summary);
+      expect(document.querySelector(".calendar-focus-control button")?.getAttribute("aria-expanded")).toBe("true");
+      expect(positionSection).toHaveBeenCalledExactlyOnceWith("release-1");
+    } finally {
+      history.replaceState(state, "", prior);
+    }
   });
 
   it("counts grouped game dates consistently through focus/all toggles", async () => {

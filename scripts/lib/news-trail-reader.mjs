@@ -1,18 +1,17 @@
 import { dayGap } from "./news-trail-dates.mjs";
-import { explainTrail, projectTrail, storyRef, trailPolicy, trailTopic } from "./news-trails.mjs";
+import { explainTrail, storyRef, trailDates, trailIdentity, trailPolicy, trailTopic } from "./news-trails.mjs";
 
 const normalize = text => String(text ?? "").normalize("NFKC").toLowerCase().replace(/\s+/g, "");
 const queryKeys = new Map([
   ["gtavi", "grand-theft-auto-vi"], ["gta6", "grand-theft-auto-vi"], ["侠盗猎车手6", "grand-theft-auto-vi"],
 ]);
 
-function matches(story, topic, options) {
+function matches(story, topic, options, needle) {
   const { entry, editionId, entryId } = story;
   if (options.edition && options.edition !== editionId) return false;
   if (options.entry && options.entry !== entryId) return false;
   if (options.topic && trailTopic(options.topic) !== topic) return false;
   if (!options.query) return true;
-  const needle = normalize(options.query);
   if (!needle) return false;
   return queryKeys.get(needle) === topic || [topic, entry.title?.title_key, entry.title?.title_zh_cn,
     entry.title?.title_en, entry.headline, entry.summary].some(text => normalize(text).includes(needle));
@@ -32,7 +31,9 @@ export async function readTrailStories(archive, snapshot, options = {}) {
       || items.length !== active.size || items.length > trailPolicy.maxItems)) {
     throw new Error("Stale or invalid news cache. Run npm run news:trails again.");
   }
-  const editionIds = options.active ? new Set(items.map(item => item.editionId)) : undefined;
+  const editionIds = options.active ? new Set(items.map(item => item.editionId))
+    : options.edition ? new Set([options.edition]) : undefined;
+  const needle = normalize(options.query);
   const follow = new Set(items.filter(item => item.level === "focus" || item.checkDates || item.kind === "legal")
     .map(item => item.topic));
   const background = new Map();
@@ -40,10 +41,11 @@ export async function readTrailStories(archive, snapshot, options = {}) {
   let extra = 0;
   for await (const story of archive.stories({ asOf, from: options.from, editionIds })) {
     const topic = trailTopic(story.entry.title?.title_key?.trim());
-    if (!matches(story, topic, options)) continue;
-    const cached = active.get(storyRef(story));
+    if (!matches(story, topic, options, needle)) continue;
+    const ref = storyRef(story);
+    const cached = active.get(ref);
     if (options.active && !cached) continue;
-    active.delete(storyRef(story));
+    if (cached) active.delete(ref);
     let via = cached ? "active" : "archive";
     if (options.week) {
       if (dayGap(asOf, story.date) < trailPolicy.recentDays) via = "week";
@@ -55,15 +57,15 @@ export async function readTrailStories(archive, snapshot, options = {}) {
         via = "related";
       }
     }
-    const projected = projectTrail(story);
-    if (cached && Object.entries(projected.base).some(([key, value]) => cached[key] !== value)) {
+    const base = trailIdentity(story);
+    if (cached && Object.entries(base).some(([key, value]) => cached[key] !== value)) {
       throw new Error(`Changed news entry: ${story.entryId}. Rebuild trails.`);
     }
     // A historical date in the original text is not necessarily still active.
-    const historical = !options.week && !options.active && (projected.dates.length || projected.withdrawn.length);
+    const hints = !options.week && !options.active && trailDates(story);
     records.push({
-      via, trail: cached ? explainTrail(cached) : projected.base,
-      ...(historical ? { asReported: { dates: projected.dates, withdrawn: projected.withdrawn } } : {}),
+      via, trail: cached ? explainTrail(cached) : base,
+      ...(hints && (hints.dates.length || hints.withdrawn.length) ? { asReported: hints } : {}),
       ...(options.evidence ? { original: evidence(story.entry) } : {}),
       ...(options.media && story.entry.image_status === "verified" ? {
         image: story.entry.images?.find(asset => asset.kind === "editorial" && !asset.placeholder),

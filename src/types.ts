@@ -4,10 +4,11 @@ export type FactStatus =
   | "media_report"
   | "media_relay_official"
   | "unconfirmed";
-export type TimeStatus = "verified" | "date_only" | "time_unverified";
+// Published archives also use "uncertain" and the independent event-time flag.
+export type TimeStatus = "verified" | "date_only" | "time_unverified" | "uncertain";
 export type Locale = "zh-CN" | "en";
 export type EditionPeriod = "am" | "pm" | "daily";
-export type EntryFlag = "supplement" | "rumor" | "corrected" | "region_difference" | "platform_difference";
+export type EntryFlag = "supplement" | "rumor" | "region_difference" | "platform_difference" | "time_uncertain";
 export type SectionKey = "focus" | "releases" | "reviews" | "news" | "industry" | "features" | "rumors" | "observations" | "upcoming" | "tracking" | "search-report";
 
 export interface SourceLink { label: string; url: string; kind: "primary" | "secondary" | "discovery"; }

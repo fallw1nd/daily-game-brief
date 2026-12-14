@@ -4,16 +4,6 @@ import App from "./App";
 import { edition } from "./data/brief";
 import type { BriefManifest, BriefSearchIndex } from "./types";
 
-vi.mock("@gsap/react", () => ({ useGSAP: () => undefined }));
-vi.mock("gsap", () => ({
-  default: {
-    registerPlugin: () => undefined,
-    from: () => undefined,
-    utils: { toArray: () => [] },
-  },
-}));
-vi.mock("gsap/ScrollTrigger", () => ({ ScrollTrigger: {} }));
-
 vi.hoisted(() => {
   Object.defineProperty(window, "matchMedia", {
     configurable: true,
@@ -83,7 +73,7 @@ const searchIndex: BriefSearchIndex = {
 describe("brief page regression", () => {
   beforeEach(() => {
     document.body.innerHTML = renderToStaticMarkup(
-      <App initialTheme="light" />,
+      <App initialEdition={edition} initialTheme="light" />,
     );
   });
 
@@ -109,6 +99,8 @@ describe("brief page regression", () => {
     expect(document.querySelector('button[aria-label="切换到夜间模式"]')).not.toBeNull();
     expect(document.querySelector('button[aria-controls="accent-options"]')).not.toBeNull();
     expect(document.querySelector(".edition-directory")).not.toBeNull();
+    expect(document.querySelectorAll(".topbar > .locale-toggle")).toHaveLength(1);
+    expect(document.querySelector(".locale-toggle")?.getAttribute("lang")).toBe("en");
     expect(document.querySelector(".publication-strip")).toBeNull();
     expect(document.querySelector("#about")).toBeNull();
     expect(document.querySelector('nav a[href="#about"]')).toBeNull();
@@ -122,7 +114,7 @@ describe("brief page regression", () => {
 
   it("renders five named accent choices with an explicit selected state", () => {
     document.body.innerHTML = renderToStaticMarkup(
-      <App initialTheme="dark" initialAccent="violet" />,
+      <App initialEdition={edition} initialTheme="dark" initialAccent="violet" />,
     );
 
     expect(document.querySelector(".site-shell")?.getAttribute("data-accent")).toBe("violet");
@@ -251,7 +243,7 @@ describe("brief page regression", () => {
 
   it("adds previous and next edition controls below the release calendar", () => {
     document.body.innerHTML = renderToStaticMarkup(
-      <App initialManifest={manifest} initialTheme="light" />,
+      <App initialEdition={edition} initialManifest={manifest} initialTheme="light" />,
     );
 
     const pager = document.querySelector<HTMLElement>(".upcoming-section > .edition-pager");
@@ -270,6 +262,7 @@ describe("brief page regression", () => {
   it("lists editions instead of current entries and links search results to source briefs", () => {
     document.body.innerHTML = renderToStaticMarkup(
       <App
+        initialEdition={edition}
         initialManifest={manifest}
         initialSearchIndex={searchIndex}
         initialTheme="light"
@@ -289,7 +282,7 @@ describe("brief page regression", () => {
     expect(document.querySelectorAll(".archive-search-results > a")).toHaveLength(1);
     const result = document.querySelector<HTMLAnchorElement>(".archive-search-results > a");
     expect(result?.querySelector(".pending-mark")?.textContent).toBe("\u4ecd\u5f85\u786e\u8ba4");
-    expect(result?.getAttribute("href")).toContain("edition=2026-08-21-am");
+    expect(result?.getAttribute("href")).toContain("view=classic&edition=2026-08-21-am");
     expect(result?.getAttribute("href")).toContain("#archive-story");
   });
 
@@ -307,7 +300,7 @@ describe("brief page regression", () => {
     };
 
     document.body.innerHTML = renderToStaticMarkup(
-      <App initialManifest={extendedManifest} initialTheme="light" />,
+      <App initialEdition={edition} initialManifest={extendedManifest} initialTheme="light" />,
     );
 
     expect(document.querySelectorAll(".archive-edition-list > a")).toHaveLength(5);

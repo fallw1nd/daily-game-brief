@@ -43,11 +43,16 @@ export function catchupRange(end: string, days: number): CatchupRange {
 }
 
 /** Only reviewed key aliases join topics; otherwise retain exact canonical identity. */
-export function topicKey(entry: Pick<BriefSearchEntry, "titleKey" | "titleEn">): string {
+export function topicKey(entry: Partial<Pick<BriefSearchEntry, "titleKey" | "titleEn">>): string {
   const canonical = entry.titleKey?.trim();
   if (canonical) return resolveCatchupTopic(canonical);
-  const title = entry.titleEn.trim().normalize("NFC").replace(/\s+/g, " ").toLowerCase();
+  const title = entry.titleEn?.trim().normalize("NFC").replace(/\s+/g, " ").toLowerCase();
   return title ? `title:${title}` : "";
+}
+
+/** The first AM edition used a missing-data explanation in the platform field. */
+export function platformNoteOnly({ platforms }: Pick<BriefSearchEntry, "platforms">): boolean {
+  return platforms.length === 1 && platforms[0] === "原始早报未单列";
 }
 
 export function topicLabel(entry: BriefSearchEntry, english: boolean): string {
@@ -81,8 +86,9 @@ export function catchupTopics(entries: readonly BriefSearchEntry[], english: boo
       topics.set(key, { entry, count: 1 });
     }
   }
+  const collator = new Intl.Collator(english ? "en" : "zh-CN");
   return [...topics].map(([key, { entry, count }]) => ({ key, label: topicLabel(entry, english), count }))
-    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, english ? "en" : "zh-CN") || compareText(a.key, b.key));
+    .sort((a, b) => b.count - a.count || collator.compare(a.label, b.label) || compareText(a.key, b.key));
 }
 
 /** Inclusive archive dates, not generation timestamps or late issue allocation. */
@@ -95,12 +101,54 @@ export function filterCatchup(entries: readonly BriefSearchEntry[], { start, end
     .sort(oldestFirst);
 }
 
-/** Search both published title languages without joining unreviewed identities. */
+/** Flip the edition order without reversing the stories inside the same issue. */
+export function newestEditionsFirst(entries: readonly BriefSearchEntry[]) {
+  return [...entries].sort((a, b) => compareText(b.date, a.date) || periodOrder[b.period] - periodOrder[a.period]);
+}
+
+/** Date coverage comes from usable archive stories, independent of source ordering. */
+export function catchupCoverage(entries: readonly BriefSearchEntry[]) {
+  let earliest = "";
+  let latest = "";
+  const stories = entries.filter(({ date }) => {
+    if (!validCatchupDate(date)) return false;
+    if (date > latest) latest = date;
+    if (!earliest || date < earliest) earliest = date;
+    return true;
+  });
+  return { stories, earliest, latest };
+}
+
+/** Reuse the already sorted window. Counts need no localized labels or collation. */
+export function catchupCounts(entries: readonly BriefSearchEntry[]) {
+  const counts = new Map<string, number>();
+  for (const story of entries) {
+    const key = topicKey(story);
+    if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function normalizedName(value: string) {
+  return value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+/** Match each published pair of names, including old names. Never infer identity from a match. */
+export function createTopicFinder(entries: readonly BriefSearchEntry[]) {
+  const fields = entries.map(entry => ({
+    key: topicKey(entry),
+    names: normalizedName([entry.titleZhCn, entry.titleEn, entry.titleKey].filter(Boolean).join(" ")),
+  }));
+  return (query: string) => {
+    const words = normalizedName(query).split(" ").filter(Boolean);
+    const matches = new Set<string>();
+    for (const { key, names } of fields) {
+      if (key && words.every(word => names.includes(word))) matches.add(key);
+    }
+    return matches;
+  };
+}
+
 export function matchingCatchupTopicKeys(entries: readonly BriefSearchEntry[], query: string): Set<string> {
-  const normalize = (value: string) => value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
-  const words = normalize(query).split(" ").filter(Boolean);
-  return new Set(entries.filter(entry => {
-    const names = normalize([entry.titleZhCn, entry.titleEn, entry.titleKey].filter(Boolean).join(" "));
-    return words.every(word => names.includes(word));
-  }).map(topicKey).filter(Boolean));
+  return createTopicFinder(entries)(query);
 }

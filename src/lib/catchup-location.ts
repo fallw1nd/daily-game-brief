@@ -1,6 +1,7 @@
 import { catchupRange, resolveCatchupTopic, validCatchupDate, type CatchupRange } from "./catchup";
 import { readingHref } from "./reading";
 
+export const catchupPageSize = 12;
 export type CatchupDays = 7 | 30 | "all" | "custom";
 export interface CatchupLocation {
   days: CatchupDays;
@@ -8,20 +9,26 @@ export interface CatchupLocation {
   end: string;
   topic: string;
   limit: number;
+  order?: "latest";
 }
 
-const keys = ["cuDays", "cuFrom", "cuTo", "cuTopic", "cuLimit"] as const;
+const keys = ["cuDays", "cuFrom", "cuTo", "cuTopic", "cuLimit", "cuOrder"] as const;
 
-export function readCatchupLocation(search: string): CatchupLocation {
+export function readCatchupLocation(search: string, indexedCount = 0): CatchupLocation {
   const params = new URLSearchParams(search);
   const days = params.get("cuDays");
-  const limit = Number(params.get("cuLimit"));
+  const raw = params.get("cuLimit") ?? "";
+  const limit = /^\d+$/.test(raw) ? Number(raw) : 0;
+  // The live feed has outgrown the original 100-page ceiling. Preserve deep
+  // return links while bounding untrusted input even before the index loads.
+  const ceiling = Math.max(1200, Math.ceil(indexedCount / catchupPageSize) * catchupPageSize);
   return {
     days: days === "all" || days === "custom" ? days : days === "30" ? 30 : 7,
     start: params.get("cuFrom") ?? "",
     end: params.get("cuTo") ?? "",
     topic: resolveCatchupTopic(params.get("cuTopic") ?? ""),
-    limit: Number.isSafeInteger(limit) && limit >= 12 ? Math.min(limit, 1200) : 12,
+    limit: Number.isSafeInteger(limit) && limit >= catchupPageSize ? Math.min(limit, ceiling) : catchupPageSize,
+    ...(params.get("cuOrder") === "latest" ? { order: "latest" } : {}),
   };
 }
 
@@ -41,9 +48,21 @@ export function writeCatchupLocation(url: URL, location: CatchupLocation): URL {
   if (location.start) next.searchParams.set("cuFrom", location.start);
   if (location.end) next.searchParams.set("cuTo", location.end);
   if (location.topic) next.searchParams.set("cuTopic", resolveCatchupTopic(location.topic));
-  if (location.limit > 12) next.searchParams.set("cuLimit", String(location.limit));
+  if (location.order) next.searchParams.set("cuOrder", location.order);
+  if (location.limit > catchupPageSize) next.searchParams.set("cuLimit", String(location.limit));
   next.hash = "catchup";
   return next;
+}
+
+/** The browser keeps archive filters. A copy for somebody else needs only the reading context. */
+export function catchupShareUrl(current: URL, location: CatchupLocation): URL {
+  const shared = new URL(current);
+  shared.search = "";
+  for (const key of ["view", "edition", "lang"]) {
+    const value = current.searchParams.get(key);
+    if (value) shared.searchParams.set(key, value);
+  }
+  return writeCatchupLocation(shared, location);
 }
 
 export function catchupTopicHref(topic: string, editionId: string, english: boolean): string {

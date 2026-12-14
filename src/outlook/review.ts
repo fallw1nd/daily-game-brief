@@ -1,5 +1,7 @@
-import type { WeeklyIssue, WeeklySource } from "../weekly/catalog";
-import { citations, selectStory, topics, type Check, type Forecast, type Highlight, type Sources } from "./story";
+import { hasVerifiedDate, type WeeklyIssue, type WeeklySource } from "../weekly/catalog";
+import { citations, selectStory, topics, type Check, type Forecast, type Highlight, type OutlookSource, type Sources } from "./story";
+
+export const reviewDeadline = (until: string) => Date.parse(until + "T10:10:00+08:00");
 
 export interface OutlookResult {
   key: string;
@@ -44,7 +46,7 @@ function newEvidence(before: WeeklyIssue, priorRefs: string[], after: WeeklyIssu
   return refs.filter(ref => {
     const row = after.sources[ref];
     return row.day >= after.start && !row.rumor && keys.has(row.topic ?? "")
-      && (row.time === "verified" || row.time === "date_only") && !oldTitles.has(title(row))
+      && hasVerifiedDate(row) && !oldTitles.has(title(row))
       && !priorRefs.includes(ref) && links(row).every(url => !oldLinks.has(url));
   });
 }
@@ -69,17 +71,37 @@ function results(before: WeeklyIssue, after: WeeklyIssue | undefined, now: numbe
       if (!check || check.claim !== forecast.claim || check.subject !== forecast.subject) {
         throw new Error("Review does not match the original prediction");
       }
+      const keys = topics(before, forecast.refs);
+      if (check.refs.some(ref => !keys.has(after.sources[ref].topic ?? ""))) {
+        throw new Error("Unrelated review citation");
+      }
       if (check.verdict !== "尚无法判断" && (!check.quote?.trim() || check.refs.some(ref => after.sources[ref].rumor)
         || !newEvidence(before, forecast.refs, after, check.refs).length)) {
         throw new Error("Missing evidence for review");
       }
     }
-    const due = Date.parse(before.until + "T10:10:00+08:00");
+    const due = reviewDeadline(before.until);
     return {
       key: before.end + "/" + forecast.id, end: before.end, until: before.until,
       forecast, check, status: check ? "reviewed" : now < due ? "pending" : "awaiting",
     };
   });
+}
+
+// The same report can have different excerpts in adjacent issues. Prefer the
+// selected week's excerpt, but never let an ID point at two different reports.
+function reviewSources(...groups: Sources[]): Sources {
+  const entries = new Map<string, OutlookSource>();
+  for (const group of groups) {
+    for (const row of Object.values(group)) {
+      const known = entries.get(row.ref);
+      if (known && (known.editionId !== row.editionId || known.headline !== row.headline || known.grade !== row.grade)) {
+        throw new Error("Conflicting review citations");
+      }
+      if (!known) entries.set(row.ref, row);
+    }
+  }
+  return Object.fromEntries(entries);
 }
 
 /** Called only on explicit review. Never merge later material into the story. */
@@ -99,10 +121,10 @@ export function buildReview(
     end: issue.end,
     results: [...current, ...prior],
     followups: [...later, ...updates],
-    sources: {
-      ...(previous && citations(previous, originalRefs)),
-      ...citations(issue, hereRefs),
-      ...(following && citations(following, laterRefs)),
-    },
+    sources: reviewSources(
+      citations(issue, hereRefs),
+      previous ? citations(previous, originalRefs) : {},
+      following ? citations(following, laterRefs) : {},
+    ),
   };
 }

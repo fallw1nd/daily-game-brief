@@ -1,14 +1,10 @@
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { factsDigest } from "./locale-digest.mjs";
 import { validateEnglishOverlay } from "./locale-overlay.mjs";
-import { localeArchivePath, localeStatusPath } from "./bilingual-publisher.mjs";
+import { localeArchivePath, localeStatusPath } from "./locale-paths.mjs";
 
 const dataRoot = resolve("public/data");
-
-async function exists(path) {
-  try { await access(path); return true; } catch { return false; }
-}
 
 function unavailableReason(code, errors = []) {
   if (code === "overlay-missing") return "English version has not been prepared for this edition.";
@@ -18,7 +14,6 @@ function unavailableReason(code, errors = []) {
 
 async function persistedUnavailableStatus(item, digest) {
   const statusFile = resolve(dataRoot, localeStatusPath(item.id));
-  if (!(await exists(statusFile))) return null;
   try {
     const status = JSON.parse(await readFile(statusFile, "utf8"));
     if (
@@ -36,6 +31,7 @@ async function persistedUnavailableStatus(item, digest) {
     }
     return status;
   } catch (error) {
+    if (error.code === "ENOENT") return null;
     return {
       invalid: true,
       reasonCode: "status-invalid-json",
@@ -44,82 +40,56 @@ async function persistedUnavailableStatus(item, digest) {
   }
 }
 
-export async function buildEnglishLocaleIndex({ write = true } = {}) {
-  const manifest = JSON.parse(await readFile(resolve(dataRoot, "manifest.json"), "utf8"));
-  const editions = [];
-  let latestAvailableEditionId = null;
-  for (const item of manifest.editions ?? []) {
-    const canonical = JSON.parse(await readFile(resolve(dataRoot, item.path), "utf8"));
-    const digest = factsDigest(canonical);
-    const relativePath = localeArchivePath(item.id);
-    const overlayFile = resolve(dataRoot, relativePath);
-    if (!(await exists(overlayFile))) {
+// Return the exact copy that passed validation. Search can consume one edition
+// at a time without reopening the archive or reading an unchecked replacement.
+export async function readEnglishEdition(item, updatedAt) {
+  const canonical = JSON.parse(await readFile(resolve(dataRoot, item.path), "utf8"));
+  const digest = factsDigest(canonical);
+  const relativePath = localeArchivePath(item.id);
+  const unavailable = (reasonCode, summary, observedAt = updatedAt) => ({
+    canonical,
+    state: { editionId: item.id, status: "unavailable", reasonCode, summary, observedAt, factsDigest: digest },
+  });
+  let overlay;
+  try {
+    overlay = JSON.parse(await readFile(resolve(dataRoot, relativePath), "utf8"));
+  } catch (error) {
+    if (error.code === "ENOENT") {
       const persisted = await persistedUnavailableStatus(item, digest);
-      if (persisted?.invalid) {
-        editions.push({
-          editionId: item.id,
-          status: "unavailable",
-          reasonCode: persisted.reasonCode,
-          summary: persisted.summary,
-          observedAt: manifest.updatedAt,
-          factsDigest: digest,
-        });
-      } else if (persisted) {
-        editions.push({
-          editionId: item.id,
-          status: "unavailable",
-          reasonCode: persisted.reasonCode,
-          summary: persisted.summary,
-          observedAt: persisted.observedAt,
-          factsDigest: digest,
-        });
-      } else {
-        editions.push({
-          editionId: item.id,
-          status: "unavailable",
-          reasonCode: "overlay-missing",
-          summary: unavailableReason("overlay-missing"),
-          observedAt: manifest.updatedAt,
-          factsDigest: digest,
-        });
-      }
-      continue;
+      if (!persisted) return unavailable("overlay-missing", unavailableReason("overlay-missing"));
+      return unavailable(persisted.reasonCode, persisted.summary, persisted.invalid ? updatedAt : persisted.observedAt);
     }
-    let overlay;
-    try {
-      overlay = JSON.parse(await readFile(overlayFile, "utf8"));
-    } catch (error) {
-      editions.push({
-        editionId: item.id,
-        status: "unavailable",
-        reasonCode: "overlay-invalid-json",
-        summary: unavailableReason("overlay-invalid", [error instanceof Error ? error.message : "invalid JSON"]),
-        observedAt: manifest.updatedAt,
-        factsDigest: digest,
-      });
-      continue;
-    }
-    const validation = validateEnglishOverlay(canonical, overlay);
-    if (!validation.valid) {
-      const stale = validation.errors.some((message) => message.includes("factsDigest is stale"));
-      editions.push({
-        editionId: item.id,
-        status: "unavailable",
-        reasonCode: stale ? "overlay-stale" : "overlay-invalid",
-        summary: unavailableReason(stale ? "overlay-stale" : "overlay-invalid", validation.errors),
-        observedAt: manifest.updatedAt,
-        factsDigest: digest,
-      });
-      continue;
-    }
-    editions.push({
+    return unavailable("overlay-invalid-json", unavailableReason("overlay-invalid", [error.message]));
+  }
+  const validation = validateEnglishOverlay(canonical, overlay);
+  if (!validation.valid) {
+    const stale = validation.errors.some((message) => message.includes("factsDigest is stale"));
+    const code = stale ? "overlay-stale" : "overlay-invalid";
+    return unavailable(code, unavailableReason(code, validation.errors));
+  }
+  return {
+    canonical,
+    overlay,
+    state: {
       editionId: item.id,
       path: relativePath,
       archiveTitle: overlay.archiveTitle,
       factsDigest: digest,
       status: "available",
-    });
-    if (!latestAvailableEditionId || item.id > latestAvailableEditionId) latestAvailableEditionId = item.id;
+    },
+  };
+}
+
+export async function buildEnglishLocaleIndex({ write = true } = {}) {
+  const manifest = JSON.parse(await readFile(resolve(dataRoot, "manifest.json"), "utf8"));
+  const editions = [];
+  let latestAvailableEditionId = null;
+  for (const item of manifest.editions ?? []) {
+    const { state } = await readEnglishEdition(item, manifest.updatedAt);
+    editions.push(state);
+    if (state.status === "available" && (!latestAvailableEditionId || item.id > latestAvailableEditionId)) {
+      latestAvailableEditionId = item.id;
+    }
   }
   const index = {
     schemaVersion: 1,

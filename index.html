@@ -12,9 +12,45 @@
     <link rel="stylesheet" href="/src/components/edition-loading.css" />
     <link rel="icon" type="image/svg+xml" href="/src/press/mark.svg" />
     <title>游戏圈动态｜每日游戏热点简报</title>
+    <script>
+      (() => {
+        const params = new URLSearchParams(location.search);
+        const weekly = params.has("weekly") && params.get("view") !== "classic";
+        const english = !weekly && params.get("lang") === "en";
+        const root = document.documentElement;
+        root.lang = english ? "en" : "zh-CN";
+        if (english) document.title = "Daily Game Brief";
+        let theme = window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        try {
+          const saved = localStorage.getItem("brief-theme");
+          if (saved === "light" || saved === "dark") theme = saved;
+        } catch { /* Storage is optional. */ }
+        root.dataset.theme = theme;
+        document.querySelector('meta[name="theme-color"]').content = theme === "dark" ? "#181815" : "#faf9f4";
+
+        // A failed entry script cannot display the React route recovery.
+        function onError(event) {
+          if (!(event.target instanceof HTMLScriptElement) || event.target.type !== "module") return;
+          const boot = document.querySelector(".r-bootstrap");
+          if (!boot) return;
+          const title = document.createElement("h1");
+          title.textContent = english ? "The reader could not be loaded" : "暂时无法打开简报";
+          const retry = document.createElement("button");
+          retry.className = "r-button";
+          retry.textContent = english ? "Try again" : "重试";
+          retry.onclick = () => location.reload();
+          const status = boot.querySelector("main");
+          status.className = "r-recovery";
+          status.setAttribute("role", "alert");
+          status.replaceChildren(title, retry);
+        }
+        window.addEventListener("error", onError, true);
+        window.addEventListener("load", () => window.removeEventListener("error", onError, true), { once: true });
+      })();
+    </script>
   </head>
   <body>
-    <div id="root"><div class="reading-app r-loading-page r-bootstrap" data-theme="light" data-accent="orange">
+    <div id="root"><div class="reading-app r-loading-page r-bootstrap" data-accent="orange">
       <main><div class="r-edition-loading" role="status" aria-live="polite" aria-atomic="true">
         <div class="r-loader-mark" aria-hidden="true">
           <span class="r-loader-sheet r-loader-sheet--back"></span>
@@ -23,24 +59,32 @@
         </div>
         <div class="r-loader-copy">
           <h1 lang="zh-CN">正在读取简报</h1><h1 lang="en">Loading your brief</h1>
+          <div class="r-loader-notice"></div>
         </div>
         <div class="r-loader-track" aria-hidden="true"><span></span></div>
       </div></main>
     </div></div>
     <script>
       (() => {
-        const boot = document.querySelector('.r-bootstrap');
-        document.documentElement.lang = new URLSearchParams(location.search).get('lang') === 'en' ? 'en' : 'zh-CN';
-        let theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        const boot = document.querySelector(".r-bootstrap");
+        boot.dataset.theme = document.documentElement.dataset.theme;
         try {
-          const saved = localStorage.getItem('brief-theme');
-          if (saved === 'light' || saved === 'dark') theme = saved;
-          boot.dataset.accent = localStorage.getItem('brief-accent') || 'orange';
+          boot.dataset.accent = localStorage.getItem("brief-accent") || "orange";
         } catch { /* Storage is optional. */ }
-        boot.dataset.theme = theme;
+        const timer = setTimeout(() => {
+          const notice = document.querySelector(".r-bootstrap .r-loader-notice");
+          if (notice) {
+            const message = document.createElement("p");
+            message.textContent = document.documentElement.lang === "en"
+              ? "The connection is slow. Still loading…"
+              : "连接较慢，仍在读取…";
+            notice.append(message);
+          }
+        }, 10000);
+        window.addEventListener("DOMContentLoaded", () => clearTimeout(timer), { once: true });
       })();
     </script>
-    <noscript><style>.r-bootstrap { display: none; }</style><p class="r-loading-noscript">请启用 JavaScript 以阅读简报。 / Enable JavaScript to read the brief.</p></noscript>
+    <noscript><style>.r-bootstrap { display: none; }</style><p class="r-loading-noscript">请启用 JavaScript 以阅读简报。<br /><span lang="en">Enable JavaScript to read the brief.</span></p></noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

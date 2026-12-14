@@ -2,21 +2,60 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { ArrowLeft, ArrowRight, ArrowUpRight, CaretDown, CaretRight } from "@phosphor-icons/react";
 import { Photo } from "../components/ReadingPhoto";
 import { readingStatus } from "../lib/reading";
-import { useOutlook, outlookDate, type OutlookReader, type OutlookReview, type OutlookSource, type Sources } from "../outlook";
+import { sameYear, shiftDay } from "../lib/calendar-dates";
+import { weeklyHref } from "../lib/weekly-location";
+import {
+  useOutlook,
+  outlookDate,
+  type Forecast,
+  type OutlookPanel,
+  type OutlookReader,
+  type OutlookReview,
+  type OutlookSource,
+  type Sources,
+} from "../outlook";
 import { Headline } from "./News";
 import { Sheet } from "./Sheet";
 
-const shortDate = (day: string) => Number(day.slice(5, 7)) + " 月 " + Number(day.slice(8)) + " 日";
-const dayBefore = (day: string, n: number) => new Date(Date.parse(day) - 86400000 * n).toISOString().slice(0, 10);
-function weekLabel(end: string, year = false) {
-  const start = dayBefore(end, 6);
+function shortDate(day: string, year = false) {
+  return (year ? day.slice(0, 4) + " 年 " : "") + Number(day.slice(5, 7)) + " 月 " + Number(day.slice(8)) + " 日";
+}
+
+function weekLabel(end: string, english: boolean, year = false) {
+  const start = shiftDay(end, -6);
   const month = start.slice(0, 7) === end.slice(0, 7);
+  const crossesYear = !sameYear(start, end);
+  if (english) {
+    const part = (day: string) => new Date(day).toLocaleDateString("en-US", { timeZone: "UTC", day: "numeric", month: "short" });
+    return (
+      part(start) +
+      (crossesYear ? ", " + start.slice(0, 4) : "") +
+      " – " +
+      (month ? Number(end.slice(8)) : part(end)) +
+      (year || crossesYear ? ", " + end.slice(0, 4) : "")
+    );
+  }
+  return shortDate(start, year || crossesYear) + " — " + (month ? Number(end.slice(8)) + " 日" : shortDate(end, crossesYear));
+}
+
+const confidence = (forecast: Forecast) => (forecast.confidence === "中" ? "中等" : "较低");
+const stamp = (day: string, reference: string) => day.slice(sameYear(day, reference) ? 5 : 0).replaceAll("-", ".");
+const behavior = () => (window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches ? "smooth" : "instant");
+
+function SourceStatus({ row }: { row: OutlookSource }) {
   return (
-    (year ? start.slice(0, 4) + " 年 " : "") + shortDate(start) + " — " + (month ? Number(end.slice(8)) + " 日" : shortDate(end))
+    <>
+      <span className={row.rumor ? "r-warning" : ""}>{readingStatus(row.grade, false)}</span>
+      {row.time !== "verified" && (
+        <span className={row.time === "date_only" ? undefined : "r-warning"}>
+          {row.time === "date_only" ? "仅核日期" : "时间待核"}
+        </span>
+      )}
+    </>
   );
 }
 
-type Open = (ref: string) => void;
+type Open = (ref: string, trigger: HTMLButtonElement) => void;
 
 function Citations({ sources, refs, open }: { sources: Sources; refs: string[]; open: Open }) {
   return (
@@ -25,13 +64,15 @@ function Citations({ sources, refs, open }: { sources: Sources; refs: string[]; 
         const row = sources[id];
         return (
           <li key={id}>
-            <button onClick={() => open(id)} aria-haspopup="dialog">
+            <button data-citation={id} onClick={(event) => open(id, event.currentTarget)} aria-haspopup="dialog">
               <span>
                 <time dateTime={row.day}>{row.day.replaceAll("-", ".")}</time>
-                {row.rumor && <b className="r-warning">未经证实</b>}
                 {row.links[0]?.label}
+                <SourceStatus row={row} />
               </span>
-              <strong>{row.headline}</strong>
+              <strong>
+                <Headline text={row.headline} />
+              </strong>
               <CaretRight />
             </button>
           </li>
@@ -47,13 +88,12 @@ function SourceReader({ item, close }: { item: OutlookSource; close: () => void 
       <div className="r-sheet-body" role="region" tabIndex={0} aria-label="报道内容">
         <div className="r-story-detail o-evidence" lang="zh-CN">
           <div className="r-kicker">
-            <span className={item.rumor ? "r-warning" : ""}>{readingStatus(item.grade, false)}</span>
-            {item.time !== "verified" && <span>{item.time === "date_only" ? "仅核日期" : "时间待核"}</span>}
+            <SourceStatus row={item} />
           </div>
           <h2>
             <Headline text={item.headline} />
           </h2>
-          {item.excerpt && <p className="r-summary">{item.excerpt}</p>}
+          {item.excerpt && !item.headline.includes(item.excerpt) && <blockquote className="r-summary">{item.excerpt}</blockquote>}
           <div className="o-source-links">
             {item.links.map((link, i) => (
               <a key={link.url + i} href={link.url} target="_blank" rel="noreferrer">
@@ -72,10 +112,10 @@ function SourceReader({ item, close }: { item: OutlookSource; close: () => void 
   );
 }
 
-function Disclosure({ children, label }: { children: ReactNode; label: string }) {
+function Disclosure({ children, label, subject }: { children: ReactNode; label: string; subject: string }) {
   return (
     <details>
-      <summary>
+      <summary aria-label={label + " · " + subject}>
         {label}
         <CaretDown />
       </summary>
@@ -84,7 +124,40 @@ function Disclosure({ children, label }: { children: ReactNode; label: string })
   );
 }
 
-function Review({ review, open }: { review: OutlookReview; open: Open }) {
+function Reasons({ forecast, until }: { forecast: Forecast; until?: string }) {
+  return (
+    <dl className="o-reasons">
+      {until && (
+        <div>
+          <dt>把握</dt>
+          <dd>{confidence(forecast)}</dd>
+        </div>
+      )}
+      <div>
+        <dt>依据</dt>
+        <dd>{forecast.why}</dd>
+      </div>
+      <div>
+        <dt>变数</dt>
+        <dd>{forecast.change}</dd>
+      </div>
+      <div>
+        <dt>核验</dt>
+        <dd>{forecast.check}</dd>
+      </div>
+      {until && (
+        <div>
+          <dt>截止</dt>
+          <dd>
+            <time dateTime={until + "T10:10:00+08:00"}>{until} 10:10</time>（北京时间）
+          </dd>
+        </div>
+      )}
+    </dl>
+  );
+}
+
+function Review({ review, open, href }: { review: OutlookReview; open: Open; href: (end: string) => string }) {
   if (!review.results.length && !review.followups.length) return <p className="o-empty">这周暂无可回看的内容。</p>;
   return (
     <>
@@ -95,16 +168,38 @@ function Review({ review, open }: { review: OutlookReview; open: Open }) {
               {check?.verdict ?? (status === "pending" ? "观察期内" : "待核查")}
             </strong>
             <span>
-              {end} 提出　观察至 {until}
+              <time dateTime={end}>{stamp(end, review.end)}</time> 提出
+            </span>
+            <span>
+              观察至 <time dateTime={until}>{stamp(until, review.end)}</time>
             </span>
           </header>
-          <h4>{forecast.subject}</h4>
+          <h4>
+            <Headline text={forecast.subject} />
+          </h4>
           <p>{forecast.claim}</p>
           {check && <p>{check.reason}</p>}
           {check?.quote && <blockquote>{check.quote}</blockquote>}
-          <Disclosure label="核验依据">
-            <p>{forecast.check}</p>
-            <Citations sources={review.sources} refs={[...(check?.refs ?? []), ...forecast.refs]} open={open} />
+          <Disclosure label="核验依据" subject={forecast.subject}>
+            {check && check.refs.length > 0 && (
+              <>
+                <h5>核查报道</h5>
+                <Citations sources={review.sources} refs={check.refs} open={open} />
+                <h5>原预测</h5>
+              </>
+            )}
+            <Reasons forecast={forecast} until={until} />
+            <Citations sources={review.sources} refs={forecast.refs} open={open} />
+            <a
+              className="o-weekly-link"
+              href={href(end) + "#" + forecast.id}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={"原期预测 · " + forecast.subject}
+            >
+              原期预测
+              <ArrowUpRight />
+            </a>
           </Disclosure>
         </article>
       ))}
@@ -113,15 +208,20 @@ function Review({ review, open }: { review: OutlookReview; open: Open }) {
           <header>
             <strong>后续报道</strong>
             <span>
-              {previousEnd} — {end}
+              <time dateTime={previousEnd}>{stamp(previousEnd, review.end)}</time> —{" "}
+              <time dateTime={end}>{stamp(end, review.end)}</time>
             </span>
           </header>
-          <h4>{update.title}</h4>
+          <h4>
+            <Headline text={update.title} />
+          </h4>
           <p>{update.body}</p>
           {update.unknown && <p>{update.unknown}</p>}
-          <Disclosure label="前情与来源">
-            <p>{original.title}</p>
-            <Citations sources={review.sources} refs={[...update.refs, ...original.refs]} open={open} />
+          <Disclosure label="前情与来源" subject={update.title}>
+            <Citations sources={review.sources} refs={update.refs} open={open} />
+            <h5>{original.title}</h5>
+            <p>{original.body}</p>
+            <Citations sources={review.sources} refs={original.refs} open={open} />
           </Disclosure>
         </article>
       ))}
@@ -140,18 +240,141 @@ function Retry({ message, retry }: { message: string; retry: () => void }) {
   );
 }
 
+type CitationEntry = { id: string; end: string; panel: OutlookPanel | null; schedule?: boolean; index?: number; top?: number };
+
+function currentCitation(): CitationEntry | null {
+  if (typeof window === "undefined") return null;
+  const entry = window.history.state?.outlookCitation;
+  return entry &&
+    typeof entry.id === "string" &&
+    typeof entry.end === "string" &&
+    (entry.panel === null || entry.panel === "sources" || entry.panel === "review")
+    ? entry
+    : null;
+}
+
+function useCitationHistory(o: ReturnType<typeof useOutlook>, section: React.RefObject<HTMLElement | null>, initial: CitationEntry | null) {
+  const reader = useRef(o);
+  const trigger = useRef<{ button: HTMLButtonElement; top?: number; url: string } | null>(null);
+  const closing = useRef(false);
+  const [pending, restore] = useState(initial);
+
+  useLayoutEffect(() => {
+    reader.current = o;
+  });
+  useEffect(() => {
+    let frame = 0;
+    function navigate() {
+      cancelAnimationFrame(frame);
+      closing.current = false;
+      const entry = currentCitation();
+      restore(entry);
+      if (entry || !reader.current.source) return;
+      reader.current.close();
+      const origin = trigger.current;
+      if (!origin || origin.url !== window.location.href) return;
+      // Native history restoration can focus the #outlook target after the
+      // dialog closes. Wait for that step before restoring the exact citation.
+      frame = requestAnimationFrame(() => {
+        const { button, top } = origin;
+        if (!button.isConnected || reader.current.source || button.closest("[hidden]")) return;
+        button.focus({ preventScroll: true });
+        const rect = button.getBoundingClientRect();
+        const minimum = parseFloat(getComputedStyle(button).scrollMarginTop) || 0;
+        if (typeof top === "number" && Number.isFinite(top) && rect.height > 0) {
+          const desired = Math.max(minimum, Math.min(top, window.innerHeight - rect.height));
+          const delta = rect.top - desired;
+          if (Math.abs(delta) > 1) window.scrollBy({ top: delta, behavior: "instant" });
+        } else if (rect.top < minimum || rect.bottom > window.innerHeight) {
+          button.scrollIntoView?.({ block: "center", behavior: "instant" });
+        }
+      });
+    }
+    window.addEventListener("popstate", navigate);
+    return () => {
+      window.removeEventListener("popstate", navigate);
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+
+  // A manual panel change while a slow review is restoring must win.
+  function cancelRestore() {
+    if (!pending) return;
+    restore(null);
+    if (currentCitation()?.id === pending.id) {
+      const next = { ...window.history.state };
+      delete next.outlookCitation;
+      window.history.replaceState(next, "");
+    }
+  }
+
+  // Forward can be a same-URL traversal. Reopen the original disclosure
+  // after its own data arrives, even if the panel was collapsed on Back.
+  useLayoutEffect(() => {
+    if (!pending || o.source) return;
+    if (o.end !== pending.end || o.status === "missing" || o.status === "empty") return cancelRestore();
+    if (!o.story) return;
+    if (pending.panel !== o.panel) {
+      if (pending.panel) o.toggle(pending.panel);
+      else o.close();
+      return;
+    }
+    const inReview = !pending.schedule && pending.panel === "review";
+    if (inReview && !o.review.data) return;
+    const host = pending.schedule || !pending.panel ? ".o-schedule" : "#o-" + pending.panel;
+    const buttons = section.current!.querySelectorAll<HTMLButtonElement>(host + " [data-citation]");
+    const indexed = buttons[pending.index ?? -1];
+    const button = indexed?.dataset?.citation === pending.id ? indexed : [...buttons].find((el) => el.dataset.citation === pending.id);
+    if (!button || !o.openSource(pending.id, inReview)) return cancelRestore();
+    trigger.current = { button, top: pending.top, url: window.location.href };
+    const detail = button.closest("details");
+    if (detail) detail.open = true;
+    restore(null);
+  }, [o, pending, section]);
+
+  const open: Open = (id, button) => {
+    const schedule = !!button.closest(".o-schedule");
+    if (!o.openSource(id, !schedule && o.panel === "review")) return;
+    const top = button.getBoundingClientRect().top;
+    const buttons = button.closest(".o-panel, .o-schedule")!.querySelectorAll("[data-citation]");
+    cancelRestore();
+    trigger.current = { button, top, url: window.location.href };
+    const outlookCitation: CitationEntry = { id, end: o.story!.end, panel: o.panel, schedule, top, index: [...buttons].indexOf(button) };
+    window.history.pushState({ ...window.history.state, outlookCitation }, "");
+  };
+
+  function dismiss() {
+    if (!currentCitation()) {
+      o.close();
+      return;
+    }
+    if (closing.current) return;
+    closing.current = true;
+    window.history.back();
+  }
+  return { open, dismiss, cancelRestore };
+}
+
 export function OutlookSection({ english, reader }: { english: boolean; reader?: OutlookReader }) {
   const section = useRef<HTMLElement>(null);
-  const [near, setNear] = useState(false);
-  const o = useOutlook({ enabled: near, reader });
+  // A restored source is an explicit request even if the reader opened it
+  // after scrolling from a URL with no outlook fragment.
+  const [restored] = useState(currentCitation);
+  const [near, setNear] = useState(restored !== null);
+  const o = useOutlook({ enabled: near, reader, initialWeek: restored?.end });
   const { story, status, dates, end, panel, review } = o;
   const position = end ? dates.indexOf(end) : -1;
   const selected = position !== -1 && end ? end : "";
-  const sourceRef = useRef(o.source);
-  const closing = useRef(false);
-  const goBack = useRef(o.close);
+  const { open, dismiss, cancelRestore } = useCitationHistory(o, section, restored);
+  const selector = useRef<HTMLSelectElement>(null);
+  const choose = english ? "Select week" : "选择周次";
+  function href(date: string) {
+    const params = new URLSearchParams(window.location.search);
+    return weeklyHref(date, params.get("edition") || undefined, english, undefined, params);
+  }
 
   useEffect(() => {
+    if (near) return;
     const target = section.current!;
     if (typeof IntersectionObserver === "undefined") {
       setNear(true);
@@ -168,54 +391,27 @@ export function OutlookSection({ english, reader }: { english: boolean; reader?:
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, []);
-
-  // Opening a citation adds a history step without scrolling to an anchor.
-  // The full edition opens separately, keeping the active panel and position.
-  useLayoutEffect(() => {
-    sourceRef.current = o.source;
-    goBack.current = o.close;
-  });
-  useEffect(() => {
-    function back() {
-      closing.current = false;
-      if (sourceRef.current && !window.history.state?.outlookCitation) goBack.current();
-    }
-    window.addEventListener("popstate", back);
-    return () => window.removeEventListener("popstate", back);
-  }, []);
-  function open(id: string) {
-    if (!o.openSource(id)) return;
-    window.history.pushState({ ...window.history.state, outlookCitation: { id, end, panel } }, "");
-  }
-  function dismiss() {
-    if (!window.history.state?.outlookCitation) {
-      o.close();
-      return;
-    }
-    if (!closing.current) {
-      closing.current = true;
-      window.history.back();
-    }
-  }
-  // Restore a citation on Forward. The review's data is deliberately fetched
-  // only after opening the review panel.
-  useEffect(() => {
-    const saved = window.history.state?.outlookCitation;
-    if (!story || !saved || saved.end !== end || o.source) return;
-    if (saved.panel && saved.panel !== panel) o.toggle(saved.panel);
-    else if (!panel || panel === "sources" || review.data) o.openSource(saved.id);
-  });
+  }, [near]);
 
   function select(next?: string) {
+    cancelRestore();
     if (!o.select(next)) return;
     const bar = section.current!;
     const offset = parseFloat(getComputedStyle(bar).scrollMarginTop);
-    if (Math.abs(bar.getBoundingClientRect().top - offset) > 2) {
-      const motion = window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches;
-      bar.scrollIntoView({ block: "start", behavior: motion ? "smooth" : "instant" });
-    }
+    if (Math.abs(bar.getBoundingClientRect().top - offset) > 2) bar.scrollIntoView({ block: "start", behavior: behavior() });
+    // Keep the keyboard in the week picker when the pressed arrow is about
+    // to be disabled, or the missing-week action is about to disappear.
+    if (!next || next === dates[0] || next === dates.at(-1)) selector.current?.focus({ preventScroll: true });
   }
+  function toggle(next: OutlookPanel, button: HTMLButtonElement) {
+    cancelRestore();
+    o.toggle(next);
+    if (panel === next) return;
+    const tools = button.parentElement!;
+    const available = window.innerHeight - tools.getBoundingClientRect().bottom;
+    if (available < Math.min(window.innerHeight * 0.35, 230)) tools.scrollIntoView?.({ block: "start", behavior: behavior() });
+  }
+  const panelTrigger = (name: OutlookPanel) => section.current?.querySelector<HTMLButtonElement>("#o-" + name + "-toggle");
   const hasDate = outlookDate(window.location.hash) !== null;
   return (
     <section className="r-outlook" id="outlook" ref={section} tabIndex={-1} aria-labelledby="o-title" data-state={status}>
@@ -224,17 +420,17 @@ export function OutlookSection({ english, reader }: { english: boolean; reader?:
           <h2 id="o-title">{english ? "Outlook" : "风向"}</h2>
           {dates.length > 0 && (
             <label className="o-select">
-              <span lang="zh-CN">{selected ? weekLabel(selected) : "选择周次"}</span>
+              <span>{selected ? weekLabel(selected, english, !sameYear(selected, dates[0])) : choose}</span>
               <CaretDown />
-              <select aria-label={english ? "Select week" : "选择周次"} value={selected} onChange={(e) => select(e.target.value)}>
+              <select ref={selector} aria-label={choose} value={selected} onChange={(e) => select(e.target.value)}>
                 {!selected && (
                   <option disabled value="">
-                    选择周次
+                    {choose}
                   </option>
                 )}
                 {dates.map((date) => (
                   <option key={date} value={date}>
-                    {weekLabel(date, true)}
+                    {weekLabel(date, english, true)}
                   </option>
                 ))}
               </select>
@@ -264,12 +460,23 @@ export function OutlookSection({ english, reader }: { english: boolean; reader?:
         )}
       </header>
       <div lang="zh-CN">
+        <span className="r-sr-only" role="status">
+          {hasDate && story ? story.lead.title : ""}
+        </span>
         {status === "loading" && (
           <p className="o-empty r-load-line" role="status">
             风向加载中…
           </p>
         )}
-        {status === "error" && <Retry message="本周风向暂时无法读取。" retry={o.retry} />}
+        {status === "error" && (
+          <Retry
+            message="本周风向暂时无法读取。"
+            retry={() => {
+              selector.current?.focus({ preventScroll: true });
+              o.retry();
+            }}
+          />
+        )}
         {status === "empty" && (
           <p className="o-empty" role="status">
             暂无收录。
@@ -284,10 +491,20 @@ export function OutlookSection({ english, reader }: { english: boolean; reader?:
           </p>
         )}
         {story && (
-          <div className="o-issue" key={story.end}>
+          <div
+            className="o-issue"
+            key={story.end}
+            onKeyDown={(event) => {
+              if (!panel || o.source || event.defaultPrevented || event.key !== "Escape") return;
+              event.preventDefault();
+              cancelRestore();
+              panelTrigger(panel)?.focus();
+              o.close();
+            }}
+          >
             <div className="o-lead">
               <div className="o-copy">
-                <h3 aria-live={near || hasDate ? "polite" : "off"}>
+                <h3>
                   <Headline text={story.lead.title} />
                 </h3>
                 <p>{story.lead.body}</p>
@@ -298,8 +515,13 @@ export function OutlookSection({ english, reader }: { english: boolean; reader?:
                 <div className="o-schedule">
                   <h4>已公布日程</h4>
                   {story.schedule.map((event) => (
-                    <button key={event.ref + event.date} aria-haspopup="dialog" onClick={() => open(event.ref)}>
-                      <time dateTime={event.date}>{shortDate(event.date)}</time>
+                    <button
+                      key={event.ref + event.date}
+                      data-citation={event.ref}
+                      aria-haspopup="dialog"
+                      onClick={(e) => open(event.ref, e.currentTarget)}
+                    >
+                      <time dateTime={event.date}>{shortDate(event.date, !sameYear(story.end, event.date))}</time>
                       <span>{event.title}</span>
                       <CaretRight />
                     </button>
@@ -311,8 +533,12 @@ export function OutlookSection({ english, reader }: { english: boolean; reader?:
                   <h4>
                     预测
                     <span>
-                      至 {shortDate(story.until)}　把握{story.prediction.confidence === "中" ? "中等" : "较低"}
+                      至{" "}
+                      <time dateTime={story.until + "T10:10:00+08:00"}>
+                        {shortDate(story.until, !sameYear(story.end, story.until))}
+                      </time>
                     </span>
+                    <span>把握{confidence(story.prediction)}</span>
                   </h4>
                   <p>{story.prediction.claim}</p>
                 </div>
@@ -325,38 +551,37 @@ export function OutlookSection({ english, reader }: { english: boolean; reader?:
                 )
               )}
             </div>
-            <div className="o-tools">
-              <button aria-expanded={panel === "sources"} aria-controls="o-sources" onClick={() => o.toggle("sources")}>
+            <div className="o-tools" id="o-tools">
+              <button
+                id="o-sources-toggle"
+                aria-expanded={panel === "sources"}
+                aria-controls="o-sources"
+                onClick={(e) => toggle("sources", e.currentTarget)}
+              >
                 依据与来源
                 <CaretDown />
               </button>
-              <button aria-expanded={panel === "review"} aria-controls="o-review" onClick={() => o.toggle("review")}>
+              <button
+                id="o-review-toggle"
+                aria-expanded={panel === "review"}
+                aria-controls="o-review"
+                onClick={(e) => toggle("review", e.currentTarget)}
+              >
                 回看
                 <CaretDown />
               </button>
             </div>
-            <div id="o-sources" className="o-panel" hidden={panel !== "sources"}>
+            <div id="o-sources" aria-labelledby="o-sources-toggle" role="region" className="o-panel" hidden={panel !== "sources"}>
               {panel === "sources" && (
                 <>
-                  {story.prediction && (
-                    <dl className="o-reasons">
-                      <div>
-                        <dt>依据</dt>
-                        <dd>{story.prediction.why}</dd>
-                      </div>
-                      <div>
-                        <dt>变数</dt>
-                        <dd>{story.prediction.change}</dd>
-                      </div>
-                      <div>
-                        <dt>核验</dt>
-                        <dd>{story.prediction.check}</dd>
-                      </div>
-                    </dl>
-                  )}
+                  {story.prediction && <Reasons forecast={story.prediction} />}
                   <Citations refs={Object.keys(story.sources)} sources={story.sources} open={open} />
                   <div className="o-credit">
                     <span>{story.mode === "extract" ? "日报摘编" : story.mode === "editorial" ? "AI 辅助编选" : "AI 编辑"}</span>
+                    <a className="o-weekly-link" href={href(story.end)} target="_blank" rel="noreferrer">
+                      完整周刊
+                      <ArrowUpRight />
+                    </a>
                     {story.lead.image && (
                       <a href={story.lead.image.sourceUrl} target="_blank" rel="noreferrer">
                         图源 · {story.lead.image.credit}
@@ -367,12 +592,18 @@ export function OutlookSection({ english, reader }: { english: boolean; reader?:
                 </>
               )}
             </div>
-            <div id="o-review" className="o-panel" hidden={panel !== "review"}>
+            <div id="o-review" aria-labelledby="o-review-toggle" role="region" className="o-panel" hidden={panel !== "review"}>
               {panel === "review" &&
                 (review.data ? (
-                  <Review review={review.data} open={open} />
+                  <Review review={review.data} open={open} href={href} />
                 ) : review.status === "error" ? (
-                  <Retry message="回看暂时无法读取。" retry={review.retry} />
+                  <Retry
+                    message="回看暂时无法读取。"
+                    retry={() => {
+                      panelTrigger("review")?.focus({ preventScroll: true });
+                      review.retry();
+                    }}
+                  />
                 ) : (
                   <p className="o-empty r-load-line" role="status">
                     正在读取回看…

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { catchupExitHref, catchupLanguageHref, catchupLocationRange, catchupTopicHref, readCatchupLocation, writeCatchupLocation } from "./catchup-location";
+import { catchupExitHref, catchupLanguageHref, catchupLocationRange, catchupShareUrl, catchupTopicHref, readCatchupLocation, writeCatchupLocation } from "./catchup-location";
 
 describe("catch-up location", () => {
   it("makes reader destinations without discarding language, edition, search or catch-up filters", () => {
@@ -77,4 +77,24 @@ it.each([
   expect(href.searchParams.get("cuTopic")).toBe(canonical);
   expect(href.searchParams.get("edition")).toBe("2026-11-07-daily");
   expect(href.searchParams.get("lang")).toBe(english ? "en" : null);
+});
+
+it("recovers pages beyond the old ceiling once today's index is known, without trusting arbitrary URL counts", () => {
+  expect(readCatchupLocation("?cuLimit=1212", 1453).limit).toBe(1212);
+  expect(readCatchupLocation("?cuLimit=999999", 1453).limit).toBe(1464);
+  expect(readCatchupLocation("?cuLimit=0x30", 1453).limit).toBe(12);
+  expect(readCatchupLocation("?cuLimit=1e3").limit).toBe(12);
+});
+
+it("shares only the reading context and selected window, retaining local search state on this device", () => {
+  const current = new URL("https://example.test/?edition=old&view=reading&lang=en&q=local&month=2026-08&private=other&cuTopic=gta-6#catchup");
+  const location = { ...readCatchupLocation(current.search), start: "2026-11-01", end: "2026-11-07", order: "latest" as const };
+  const copied = catchupShareUrl(current, location);
+  expect(readCatchupLocation(copied.search)).toEqual(location);
+  expect([...copied.searchParams.keys()]).toEqual(["view", "edition", "lang", "catchup", "cuDays", "cuFrom", "cuTo", "cuTopic", "cuOrder"]);
+  expect(copied.hash).toBe("#catchup");
+  expect(current.searchParams.get("q")).toBe("local");
+  expect(writeCatchupLocation(current, location).searchParams.get("month")).toBe("2026-08");
+  expect(writeCatchupLocation(copied, { ...location, order: undefined }).searchParams.has("cuOrder")).toBe(false);
+  expect(readCatchupLocation("?cuOrder=unsupported").order).toBeUndefined();
 });
