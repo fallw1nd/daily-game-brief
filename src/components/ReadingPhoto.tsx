@@ -4,32 +4,44 @@ import type { ImageAsset } from "../types";
 
 const mediaUrl = (url: string) => (/^https?:/.test(url) ? url : import.meta.env.BASE_URL + url.replace(/^\/+/, ""));
 
-export function Photo({
-  asset,
-  localSource,
-  lead = false,
-  cover = false,
-  english,
-  preview = false,
-}: {
+type PhotoProps = {
   asset?: ImageAsset;
   localSource?: string;
   lead?: boolean;
   cover?: boolean;
   english: boolean;
   preview?: boolean;
-}) {
-  const [failedUrl, setFailedUrl] = useState("");
-  const [loadedUrl, setLoadedUrl] = useState("");
+  thumbnail?: string;
+};
+
+export function Photo({ asset, localSource, thumbnail, ...options }: PhotoProps) {
   if (!asset || asset.placeholder) return null;
-  if (failedUrl === asset.url && cover)
+  // Offline weekly exports may replace the URL for an unchanged asset. Scope
+  // load/error state to the actual request, including A → B → A retries.
+  const src = localSource ?? mediaUrl(asset.url);
+  return <PhotoRequest key={`${src}|${thumbnail ?? ""}`} asset={asset} src={src} thumbnail={thumbnail} {...options} />;
+}
+
+function PhotoRequest({
+  asset,
+  src,
+  lead,
+  cover,
+  english,
+  preview,
+  thumbnail,
+}: Omit<PhotoProps, "localSource"> & { asset: ImageAsset; src: string }) {
+  const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+  const [fallback, setFallback] = useState(false);
+  const imageUrl = !fallback && thumbnail ? thumbnail : src;
+  if (state === "error" && cover)
     return (
       <figure className="r-photo r-photo--cover r-cover-unavailable">
         <ImageSquare />
         <span role="status">{english ? "Cover unavailable" : "封面暂不可用"}</span>
       </figure>
     );
-  if (failedUrl === asset.url)
+  if (state === "error")
     return (
       <span className="r-photo-error" role="status">
         {english ? "Image temporarily unavailable" : "图片暂时无法加载"}
@@ -41,17 +53,16 @@ export function Photo({
     <figure className={`r-photo${cover ? " r-photo--cover" : ""}`}>
       <span className="r-photo-frame" style={{ "--r-photo-aspect": `${width} / ${height}` } as CSSProperties}>
         <img
-          key={asset.url}
-          src={localSource ?? mediaUrl(asset.url)}
+          src={imageUrl}
           alt={asset.alt}
           width={width}
           height={height}
           decoding="async"
-          data-loaded={loadedUrl === asset.url}
+          data-loaded={state === "ready"}
           loading={lead ? "eager" : "lazy"}
           fetchPriority={lead ? "high" : "auto"}
-          onLoad={() => setLoadedUrl(asset.url)}
-          onError={() => setFailedUrl(asset.url)}
+          onLoad={() => setState("ready")}
+          onError={() => (imageUrl === src ? setState("error") : setFallback(true))}
         />
       </span>
       {!cover && !preview && (
