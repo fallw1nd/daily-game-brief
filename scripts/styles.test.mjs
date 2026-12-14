@@ -112,8 +112,8 @@ describe("calendar cover rails and edition navigation", () => {
     expect(styles).toMatch(/\.upcoming-item \.media-slot--aspect-portrait\s*\{[^}]*width:\s*80px/s);
     expect(styles).toMatch(/\.edition-pager\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/s);
     expect(styles).toMatch(/@media \(max-width: 820px\)[\s\S]*?\.edition-pager\s*\{[^}]*grid-template-columns:\s*1fr/s);
-    expect(englishApp).toContain('ariaLabel="Edition navigation"');
-    expect(englishApp).toContain("englishEditionSequence");
+    // The English link sequence is exercised on the rendered pager in ClassicNavigation.test.tsx.
+    expect(styles).toContain(".edition-pager__item--next");
   });
 });
 
@@ -143,7 +143,9 @@ describe("accessible theme and interaction tokens", () => {
       expect(styles.toLowerCase()).toContain(foreground);
       for (const background of darkSurfaces) expect(contrast(foreground, background)).toBeGreaterThanOrEqual(4.5);
     }
-    for (const foreground of lightAccentInk) {
+    const mutedInk = styles.match(/--paper-700:\s*(#[a-f0-9]{6})/i)?.[1];
+    expect(mutedInk).toBeDefined();
+    for (const foreground of [...lightAccentInk, mutedInk]) {
       expect(styles.toLowerCase()).toContain(foreground);
       for (const background of lightSurfaces) expect(contrast(foreground, background)).toBeGreaterThanOrEqual(4.5);
     }
@@ -159,11 +161,10 @@ describe("accessible theme and interaction tokens", () => {
     expect(styles).toMatch(/\.search-field > div:focus-within\s*\{[^}]*outline:\s*2px solid var\(--focus-ring\)/s);
   });
 
-  it("uses a one-time accent signal and exposes the accent picker in English", () => {
+  it("uses a one-time accent signal and the shared picker in English", () => {
     expect(styles).toMatch(/\.accent-signal::after\s*\{[^}]*animation:\s*signal-scan[^}]*1 both/s);
     expect(styles).not.toMatch(/signal-scan[^;}]*infinite/);
-    expect(englishApp).toContain('className="accent-picker"');
-    expect(englishApp).toContain('window.localStorage.setItem("brief-accent", accent)');
+    expect(englishApp).toMatch(/<ClassicTopbar [^>]*english/);
   });
 
   it("uses shared semantic typography, spacing, and motion tokens", () => {
@@ -186,12 +187,14 @@ describe("accessible theme and interaction tokens", () => {
 });
 
 describe("shared editorial motion", () => {
-  it("uses one reduced-motion-aware hook for restrained media and rule reveals", () => {
-    expect(editorialMotion).toContain("prefers-reduced-motion: reduce");
-    expect(editorialMotion).toContain(".lead-story > .media-slot");
+  it("only reveals media and section rules under no-preference, with one observer per edition", () => {
+    const motion = styles.match(/@media \(prefers-reduced-motion: no-preference\) \{([\s\S]*?)\n\}/)?.[1];
+    expect(motion).toMatch(/\.lead-story > \.media-slot\s*\{\s*animation:\s*classic-photo/);
+    expect(motion).toMatch(/\.section-header\[data-seen\]::after\s*\{[^}]*animation:\s*classic-rule/);
+    expect(motion).not.toContain("infinite");
     expect(editorialMotion).toContain(".section-header");
-    expect(editorialMotion).toContain("clearProps:");
-    expect(editorialMotion).toContain("y: 8");
+    expect(editorialMotion).toContain("observer.unobserve(entry.target)");
+    expect(editorialMotion).toContain("observer.disconnect()");
     expect(editorialMotion).not.toContain('toArray<HTMLElement>(".reveal-row")');
   });
 });

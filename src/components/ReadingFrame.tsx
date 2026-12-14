@@ -1,7 +1,17 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { ArrowUpRight, Check, IconContext, List, MagnifyingGlass, Moon, SlidersHorizontal, Sun } from "@phosphor-icons/react";
 import { readingHref } from "../lib/reading";
-import { accents, storedTheme, storedAccent, type Theme, type Accent } from "../lib/reading-preferences";
+import {
+  accents,
+  darkQuery,
+  savedTheme,
+  savePreference,
+  storedTheme,
+  storedAccent,
+  type Theme,
+  type Accent,
+} from "../lib/reading-preferences";
+import { primaryClick } from "../lib/reader-location";
 import { Sheet } from "../press/Sheet";
 import type { BriefEdition } from "../types";
 
@@ -44,31 +54,49 @@ export function ReadingFrame({
 }: ReadingFrameProps) {
   const t = (zh: string, en: string) => (english ? en : zh);
   const [theme, setTheme] = useState<Theme>(storedTheme);
+  const chosen = useRef(false);
   const [accent, setAccent] = useState<Accent>(storedAccent);
   const [menu, setMenu] = useState(false);
   const settingsRef = useRef<HTMLDetailsElement>(null);
   const bar = useRef<HTMLElement>(null);
   const returnTo = useRef<(() => void) | null>(null);
-  const weekday =
-    edition &&
-    new Intl.DateTimeFormat(english ? "en-GB" : "zh-CN", {
+  const date = edition?.date;
+  const weekday = useMemo(() => {
+    if (!date) return;
+    return new Intl.DateTimeFormat(english ? "en-GB" : "zh-CN", {
       weekday: "short",
       timeZone: "UTC",
-    }).format(new Date(edition.date + "T12:00:00Z"));
+    }).format(new Date(date + "T12:00:00Z"));
+  }, [date, english]);
+
   useLayoutEffect(() => {
     document.documentElement.lang = english ? "en" : "zh-CN";
     document.documentElement.dataset.theme = theme;
-    document.body.classList.add("reading-page");
     const color = getComputedStyle(bar.current!).getPropertyValue("--r-page").trim();
     if (color) document.querySelector('meta[name="theme-color"]')?.setAttribute("content", color);
-    try {
-      localStorage.setItem("brief-theme", theme);
-      localStorage.setItem("brief-accent", accent);
-    } catch {
-      /* Optional persistence. */
-    }
-    return () => document.body.classList.remove("reading-page");
-  }, [theme, accent, english]);
+  }, [theme, english]);
+
+  // Never persist an inferred system theme. Follow it until a reader chooses
+  // an override, including when storage is unavailable in a private tab.
+  useEffect(() => {
+    const system = window.matchMedia?.(darkQuery);
+    const followSystem = () => {
+      if (!chosen.current && !savedTheme()) setTheme(system?.matches ? "dark" : "light");
+    };
+    const sync = (event: StorageEvent) => {
+      if (event.key === "brief-theme" || event.key === null) {
+        chosen.current = false;
+        setTheme(storedTheme());
+      }
+      if (event.key === "brief-accent" || event.key === null) setAccent(storedAccent());
+    };
+    system?.addEventListener?.("change", followSystem);
+    window.addEventListener("storage", sync);
+    return () => {
+      system?.removeEventListener?.("change", followSystem);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
 
   useLayoutEffect(() => {
     if (menu || !returnTo.current) return;
@@ -80,20 +108,32 @@ export function ReadingFrame({
   useLayoutEffect(() => {
     const el = bar.current!;
     function adjust() {
-      el.parentElement?.style.setProperty("--r-anchor-offset", Math.ceil(el.getBoundingClientRect().height + 14) + "px");
+      const height = Math.ceil(el.getBoundingClientRect().height);
+      // Short windows and large text must leave room for the article.
+      const pinned = window.innerHeight > 560 && height <= window.innerHeight * 0.32;
+      el.toggleAttribute("data-unpinned", !pinned);
+      el.parentElement?.style.setProperty("--r-anchor-offset", pinned ? height + 14 + "px" : "12px");
+      const settings = settingsRef.current;
+      if (settings?.open && settings.offsetWidth === 0) {
+        settings.open = false;
+        el.querySelector<HTMLButtonElement>(".r-menu-open")?.focus({ preventScroll: true });
+      }
     }
     adjust();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(adjust);
-    observer.observe(el);
-    return () => observer.disconnect();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(adjust);
+    observer?.observe(el);
+    window.addEventListener("resize", adjust);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", adjust);
+    };
   }, [edition?.id]);
 
   useEffect(() => {
     const close = (event: Event) => {
       if (event instanceof KeyboardEvent && event.key === "Escape" && settingsRef.current?.open) {
         settingsRef.current.open = false;
-        settingsRef.current.querySelector("summary")?.focus();
+        settingsRef.current.querySelector("summary")?.focus({ preventScroll: true });
       } else if (
         event.type === "pointerdown" &&
         event.target instanceof Node &&
@@ -121,22 +161,39 @@ export function ReadingFrame({
       {t("游戏圈动态", "Daily Game Brief")}
     </>
   );
-  const changeTheme = () => setTheme(theme === "light" ? "dark" : "light");
+  const changeTheme = () => {
+    const next = theme === "light" ? "dark" : "light";
+    chosen.current = true;
+    setTheme(next);
+    savePreference("brief-theme", next);
+  };
+  const changeAccent = (value: Accent) => {
+    setAccent(value);
+    savePreference("brief-accent", value);
+  };
   const themeLabel = theme === "light" ? t("切换夜间模式", "Use dark theme") : t("切换日间模式", "Use light theme");
   const themeIcon = theme === "light" ? <Moon /> : <Sun />;
   const settings = (group: string) => (
     <fieldset className="r-palette">
       <legend>{t("强调色", "Accent color")}</legend>
-      {accents.map((value) => (
-        <label key={value} data-color={value}>
-          <input type="radio" name={group} checked={accent === value} onChange={() => setAccent(value)} />
-          <span className="r-swatch" />
-          {accentNames[value][english ? 1 : 0]}
-          {accent === value && <Check />}
-        </label>
-      ))}
+      <div className="r-colors">
+        {accents.map((value) => (
+          <label key={value} data-color={value}>
+            <input type="radio" name={group} checked={accent === value} value={value} onChange={() => changeAccent(value)} />
+            <span className="r-swatch" aria-hidden="true">
+              {accent === value && <Check weight="bold" />}
+            </span>
+            {accentNames[value][english ? 1 : 0]}
+          </label>
+        ))}
+      </div>
     </fieldset>
   );
+  const issue = edition && t("第 " + edition.issueNumber + " 期", "No. " + edition.issueNumber);
+  const published = date?.replaceAll("-", ".");
+  const count =
+    edition &&
+    t(edition.entries.length + " 条新闻", edition.entries.length === 1 ? "1 story" : edition.entries.length + " stories");
   const lang = switchHref && (
     <a href={switchHref} lang={english ? "zh-CN" : "en"} aria-label={t("EN · Switch to English", "切换到中文")}>
       {english ? "中文" : "EN"}
@@ -161,9 +218,9 @@ export function ReadingFrame({
                 <List />
               </button>
               {edition && (
-                <span>
-                  {edition.date.replaceAll("-", ".")}　{weekday}
-                </span>
+                <time dateTime={date}>
+                  {published}　{weekday}
+                </time>
               )}
             </div>
             <a className="r-brand" href={readingHref(undefined, undefined, english)}>
@@ -171,7 +228,7 @@ export function ReadingFrame({
             </a>
             <div className="r-controls">
               {lang}
-              <button className="r-icon" onClick={changeTheme} aria-label={themeLabel} title={themeLabel}>
+              <button className="r-icon r-theme" onClick={changeTheme} aria-label={themeLabel} title={themeLabel}>
                 {themeIcon}
               </button>
               <details
@@ -192,24 +249,30 @@ export function ReadingFrame({
                 {settings("reading-accent")}
               </details>
               {onSearch && (
-                <button className="r-icon r-find" onClick={onSearch} aria-label={t("搜索往期", "Search the archive")}>
+                <button
+                  className="r-icon r-find"
+                  title={t("搜索往期", "Search the archive")}
+                  onClick={onSearch}
+                  aria-label={t("搜索往期", "Search the archive")}
+                >
                   <MagnifyingGlass />
                 </button>
               )}
             </div>
+            {edition && (
+              <div className="r-mast-date">
+                <strong>{issue}</strong>
+                <time dateTime={date}>{published}</time>
+              </div>
+            )}
           </div>
           {navigation && (
             <div className="r-edition-bar r-container">
               {edition && (
                 <div className="r-edition-line">
-                  <strong>{t("第 " + edition.issueNumber + " 期", "No. " + edition.issueNumber)}</strong>
-                  <time dateTime={edition.date}>{edition.date.replaceAll("-", ".")}</time>
-                  <span>
-                    {t(
-                      edition.entries.length + " 条新闻",
-                      edition.entries.length === 1 ? "1 story" : edition.entries.length + " stories"
-                    )}
-                  </span>
+                  <strong>{issue}</strong>
+                  <time dateTime={date}>{published}</time>
+                  <span>{count}</span>
                 </div>
               )}
               {navigation}
@@ -234,6 +297,14 @@ export function ReadingFrame({
             onDismiss={() => setMenu(false)}
           >
             <div className="r-menu-body">
+              {edition && (
+                <div className="r-menu-date">
+                  <strong>{issue}</strong>
+                  <time dateTime={date}>
+                    {published}　{weekday}
+                  </time>
+                </div>
+              )}
               {onTopics && skipHref !== "#catchup" && (
                 <button onClick={() => fromMenu(onTopics)}>
                   {t("主题追踪", "Topics")}
@@ -244,7 +315,7 @@ export function ReadingFrame({
                 <a
                   href="#edition-directory"
                   onClick={(event) => {
-                    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                    if (!primaryClick(event)) return;
                     event.preventDefault();
                     fromMenu(() => {
                       const directory = document.querySelector<HTMLDetailsElement>("#edition-directory");
@@ -256,6 +327,7 @@ export function ReadingFrame({
                   }}
                 >
                   {t("本期目录", "Contents")}
+                  <small>{count}</small>
                   <List />
                 </a>
               )}
@@ -265,7 +337,7 @@ export function ReadingFrame({
                   <ArrowUpRight />
                 </a>
               )}
-              <button onClick={changeTheme}>
+              <button onClick={changeTheme} className="r-menu-theme">
                 {themeLabel}
                 {themeIcon}
               </button>

@@ -3,16 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { edition } from "./data/brief";
 
-vi.mock("@gsap/react", () => ({ useGSAP: () => undefined }));
-vi.mock("gsap", () => ({
-  default: {
-    registerPlugin: () => undefined,
-    from: () => undefined,
-    utils: { toArray: () => [] },
-  },
-}));
-vi.mock("gsap/ScrollTrigger", () => ({ ScrollTrigger: {} }));
-
 vi.hoisted(() => {
   Object.defineProperty(window, "matchMedia", {
     configurable: true,
