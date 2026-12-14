@@ -99,6 +99,18 @@ describe("English locale infrastructure", () => {
     expect(result.errors).toEqual([]);
   });
 
+  it("reports malformed media text lists while preserving absent and null lists", () => {
+    const canonical = canonicalEdition();
+    const overlay = validOverlay(canonical);
+    for (const mediaAlts of [null, undefined, {}, "broken"]) {
+      overlay.entries[0].mediaAlts = mediaAlts;
+      overlay.localeDigest = localeDigest(overlay);
+      const result = validateEnglishOverlay(canonical, overlay);
+      expect(result.valid).toBe(mediaAlts == null);
+      expect(result.errors).toEqual(mediaAlts == null ? [] : ["entries[0].mediaAlts: must be an array"]);
+    }
+  });
+
   it("does not invent a release type when Canonical has none", () => {
     const canonical = canonicalEdition();
     delete canonical.entries[0].releaseType;

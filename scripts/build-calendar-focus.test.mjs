@@ -16,8 +16,38 @@ describe('build calendar focus', () => {
     expect(JSON.stringify(edition)).toBe(before);
   });
   it('emits an unavailable artifact for unreadable history, not fake zero popularity', async () => {
-    const result = await buildCalendarFocus({ read: async path => { if (path.endsWith('latest.json')) throw new Error('offline'); return read(path); } });
+    const result = await buildCalendarFocus({ read: async path => {
+      const data = await read(path);
+      if (path.endsWith('manifest.json')) data.editions.unshift({ id: 'older', date: '2026-10-21', path: 'missing.json' });
+      return data;
+    } });
     expect(result.status).toBe('unavailable');
+  });
+  it('shares the latest snapshot with history and bounds concurrent reads', async () => {
+    let pending = 0, peak = 0, latestReads = 0, olderReads = 0;
+    const older = Array.from({ length: 40 }, (_, index) => ({
+      id: 'old-' + index, path: 'old-' + index + '.json',
+      date: new Date(Date.parse(edition.date) - (index + 1) * 86400000).toISOString().slice(0, 10),
+    }));
+    const result = await buildCalendarFocus({ read: async path => {
+      if (path.endsWith('latest.json')) latestReads++;
+      if (path.endsWith('manifest.json')) {
+        const manifest = await read(path);
+        return { ...manifest, editions: [...older, ...manifest.editions] };
+      }
+      const row = older.find(item => path.endsWith(item.path));
+      if (!row) return read(path);
+      olderReads++;
+      peak = Math.max(peak, ++pending);
+      await Promise.resolve();
+      pending--;
+      return { ...row, entries: [] };
+    } });
+    expect(result.selectedIds).toEqual(['one']);
+    expect(latestReads).toBe(1);
+    expect(olderReads).toBe(older.length);
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThan(older.length);
   });
   it('treats unclassified platform news as unavailable interest history', async () => {
     const result = await buildCalendarFocus({ read: async path => path.endsWith('latest.json') ? { ...edition, entries: [{ ...edition.entries[0], headline: 'Game news', summary: 'News' }] } : read(path) });

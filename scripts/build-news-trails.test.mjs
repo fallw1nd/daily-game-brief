@@ -55,6 +55,10 @@ describe("news trail CLI in a disposable checkout", () => {
     run();
     const saved = await artifact();
     await writeFile(file(old.path), "{");
+    const archive = await openNewsArchive(file("."));
+    const exact = await readTrailStories(archive, JSON.parse(saved), { edition: meta.id, entry: "game", evidence: true });
+    expect(exact.records.map(row => row.trail.entryId)).toEqual(["game"]);
+    await expect(readTrailStories(archive, JSON.parse(saved), { edition: old.id })).rejects.toThrow();
     const active = JSON.parse(run("--active", "--evidence"));
     expect(active.records.map(r => r.trail.entryId)).toEqual(["game"]);
     expect(active.records[0].original.headline).toBe(edition.entries[0].headline);

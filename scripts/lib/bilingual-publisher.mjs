@@ -11,15 +11,7 @@ import {
 import { validateEnglishOverlay } from "./locale-overlay.mjs";
 import { mergeEnglishNewsSourceReport } from "./continuation-source-report.mjs";
 
-export function localeArchivePath(editionId) {
-  const [year, month] = editionId.split("-");
-  return `locales/en/archive/${year}/${month}/${editionId}.json`;
-}
-
-export function localeStatusPath(editionId) {
-  const [year, month] = editionId.split("-");
-  return `locales/en/status/${year}/${month}/${editionId}.json`;
-}
+export { localeArchivePath, localeStatusPath } from "./locale-paths.mjs";
 
 export function deriveEntryIdsByEvent(editorial) {
   const counters = new Map();

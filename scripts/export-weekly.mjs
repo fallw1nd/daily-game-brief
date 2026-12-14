@@ -15,7 +15,7 @@ async function issues(directory) {
 }
 const files = await issues("src/generated/weekly/editions");
 if (!files.length) throw new Error("No weekly issues to export");
-const covers = {};
+const covers = Object.create(null);
 for (const file of files) {
   const issue = JSON.parse(await readFile(file, "utf8"));
   for (const image of [issue.image, ...issue.highlights.map(h => h.image)]) {
@@ -23,8 +23,8 @@ for (const file of files) {
     const match = image.url.match(/^media\/briefs\/[\w/-]+\.(jpe?g|webp|png)$/i);
     if (!match) throw new Error("Expected a verified local weekly image");
     const mime = match[1].toLowerCase().replace(/^jpg$/, "jpeg");
-    const buffer = await readFile(resolve("public", image.url));
-    covers[image.url] = "data:image/" + mime + ";base64," + buffer.toString("base64");
+    const data = await readFile(resolve("public", image.url), "base64");
+    covers[image.url] = "data:image/" + mime + ";base64," + data;
   }
 }
 
@@ -41,25 +41,31 @@ const result = await build({
         'import { createRoot } from "react-dom/client";',
         'import "../src/reading.css";',
         'import WeeklyApp from "../src/weekly/WeeklyApp";',
-        'const offlineCovers = ' + JSON.stringify(covers) + ';',
-        'createRoot(document.getElementById("root")).render(<WeeklyApp offlineCovers={offlineCovers} />);',
+        'export default function renderWeekly(offlineCovers) {',
+        '  createRoot(document.getElementById("root")).render(<WeeklyApp offlineCovers={offlineCovers} />);',
+        '}',
       ].join("\n");
     },
   }],
   build: {
     write: false, modulePreload: false, cssCodeSplit: false,
-    rollupOptions: { input: entry, output: { format: "iife", inlineDynamicImports: true } },
+    rollupOptions: {
+      input: entry, preserveEntrySignatures: "strict",
+      output: { name: "renderWeekly", format: "iife", exports: "default", inlineDynamicImports: true },
+    },
   },
 });
-const js = result.output.find(item => item.type === "chunk").code.replace(/<\/script/gi, "<\\/script");
-const css = result.output.find(item => item.fileName.endsWith(".css")).source;
+// Keep base64 out of the JSX parser, bundler and minifier. Only the validated
+// local paths and their encoded bytes are added to the finished reader.
+const js = result.output.find(item => item.type === "chunk").code.replace(/<\/(script)/gi, "<\\/$1");
+const css = result.output.find(item => item.fileName.endsWith(".css")).source.replace(/<\/(style)/gi, "<\\/$1");
 const html = [
   '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">',
   '<meta name="viewport" content="width=device-width, initial-scale=1">',
   '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; base-uri \'none\'">',
   '<title>游戏圈周刊</title><style>' + css + '</style></head>',
   '<body class="reading-page"><div id="root"></div><noscript>请启用 JavaScript 阅读周刊。</noscript>',
-  '<script>' + js + '</script></body></html>',
+  '<script>' + js + '\nrenderWeekly(' + JSON.stringify(covers) + ');</script></body></html>',
 ].join("\n");
 await mkdir("artifacts/weekly", { recursive: true });
 await writeFile("artifacts/weekly/weekly.html", html);
