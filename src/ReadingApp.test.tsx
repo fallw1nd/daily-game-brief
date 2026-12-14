@@ -159,11 +159,12 @@ describe("reading sample", () => {
     for (const entry of edition.entries) expect(document.querySelectorAll(`article[id="${entry.id}"]`)).toHaveLength(1);
   });
 
-  it.each([false, true])("links the visible section counts to focusable departments below the lead (English=%s)", english => {
+  it.each([false, true])("links the directory counts to focusable departments without interrupting the lead (English=%s)", english => {
     render(edition, english);
     const shortcuts = document.querySelector(".r-section-nav")!;
     const links = shortcuts.querySelectorAll("a");
-    expect(document.querySelector(".r-lead")?.nextElementSibling).toBe(shortcuts);
+    expect(document.querySelector(".r-lead")?.nextElementSibling).toBe(document.querySelector(".r-news-layout"));
+    expect(shortcuts.closest("details")?.id).toBe("edition-directory");
     expect(links.length).toBe(document.querySelectorAll(".r-department").length);
     for (const link of links) {
       const section = document.getElementById(link.hash.slice(1))!;
@@ -191,20 +192,28 @@ describe("reading sample", () => {
   it("keeps uncertainty visible while secondary naming and time details are collapsed", () => {
     const uncertain = { ...edition.entries[0], fact_status: "unconfirmed" as const, time_status: "date_only" as const, tracking: true };
     render({ ...edition, entries: [uncertain], leadEntryId: uncertain.id });
+    expect(document.querySelector(".r-lead .r-warning")?.textContent).toContain("未经证实");
+    expect(document.querySelector(".r-lead .r-topic-link")?.textContent).toContain("持续跟踪");
+    expect(document.querySelector("dialog")).toBeNull();
+    window.history.replaceState(null, "", "#" + uncertain.id);
+    render({ ...edition, entries: [uncertain], leadEntryId: uncertain.id });
     const signals = document.querySelector(".r-signals")!;
     expect(signals.textContent).toContain("未经证实");
     expect(signals.textContent).toContain("仅核日期");
-    expect(signals.textContent).toContain("持续跟踪");
-    expect(signals.closest("details")).toBeNull();
+    expect(signals.querySelector("time")).toBeNull();
+    expect(document.querySelector("dialog .r-source-line")?.textContent).toContain("持续跟踪");
+    expect(signals.closest("details")).not.toBeNull();
     expect(document.querySelector(".r-evidence-panel")?.textContent).toContain(uncertain.timeNote);
     expect(document.querySelector(".r-evidence details")?.hasAttribute("open")).toBe(false);
   });
 
   it("renders missing media as text without a large artificial image, and keeps empty departments absent", () => {
     const entry = { ...edition.entries[0], images: undefined, imageNote: "来源没有公开可核实配图" };
+    window.history.replaceState(null, "", "#" + entry.id);
     render({ ...edition, entries: [entry], leadEntryId: entry.id, upcoming: [] });
     expect(document.querySelector(".r-lead img")).toBeNull();
-    expect(document.querySelector(".r-lead")?.textContent).toContain(entry.imageNote);
+    expect(document.querySelector(".r-lead")?.textContent).not.toContain(entry.imageNote);
+    expect(document.querySelector("dialog .r-evidence")?.textContent).toContain(entry.imageNote);
     expect(document.querySelectorAll(".r-department")).toHaveLength(0);
     expect(document.querySelector('nav a[href="#upcoming"]')).not.toBeNull();
     expect(document.querySelector(".r-pager")).not.toBeNull();
@@ -260,9 +269,9 @@ describe("reading sample", () => {
     const editionBar = container.querySelector('.r-edition-bar')!;
     expect(editionBar.firstElementChild?.className).toBe('r-edition-line');
     expect(editionBar.querySelectorAll('.cu-entry button')).toHaveLength(1);
-    const weekly = editionBar.querySelector<HTMLAnchorElement>('.r-weekly-link')!;
-    expect(weekly.textContent).toBe('周刊');
-    expect(weekly.href).toContain('?weekly=latest&edition=' + edition.id);
+    expect(editionBar.querySelector('.r-weekly-link')).toBeNull();
+    expect(editionBar.querySelector('nav a[href="#outlook"]')?.textContent).toBe('风向');
+    expect(container.querySelector('#upcoming + #outlook')).not.toBeNull();
     expect(editionBar.querySelector('time')?.textContent).toBe(edition.date.replaceAll('-', '.'));
     expect(container.querySelector<HTMLDetailsElement>("#edition-note")?.open).toBe(false);
     const about = container.querySelector<HTMLElement>("#edition-note summary")!;
@@ -354,6 +363,7 @@ describe("reading sample", () => {
   it("keeps English content in the same lead and evidence structure", () => {
     const lead = readingLead(edition)!;
     const englishEdition = { ...edition, archiveTitle: "Daily | Test English headline", entries: [{ ...lead, headline: "English headline", summary: "English summary" }] };
+    window.history.replaceState(null, "", "#" + lead.id);
     render(englishEdition, true);
     expect(document.querySelector("h1")?.textContent).toBe(englishEdition.archiveTitle);
     expect(document.querySelector(".r-lead-summary")?.textContent).toBe("English summary");
@@ -663,7 +673,7 @@ it("labels the skip link for the current view and targets a focusable section", 
   root = createRoot(container);
   await act(async () => root!.render(<ReadingApp initialEdition={edition} initialManifest={manifest} initialSearchIndex={search} />));
   const link = container.querySelector<HTMLAnchorElement>(".r-skip")!;
-  expect(link.textContent).toBe("跳到补课正文");
+  expect(link.textContent).toBe("跳到主题追踪");
   expect(link.hash).toBe("#catchup");
   expect(container.querySelector(link.hash)?.getAttribute("tabindex")).toBe("-1");
   await act(async () => container.querySelector<HTMLButtonElement>(".cu-back")!.click());

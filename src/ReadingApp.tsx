@@ -1,79 +1,41 @@
 import { calendarCards } from "./lib/calendar-cards";
 import { useCalendarFocus } from "./lib/calendar-focus";
-import { CalendarFocusControl } from "./components/CalendarFocusControl";
 import { editionsNewestFirst } from "./lib/edition-order";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, ImageSquare, CaretDown, MagnifyingGlass, Newspaper, WarningCircle } from "@phosphor-icons/react";
-import { loadArchivedEdition, loadBriefManifest, loadEnglishLocaleIndex, loadEnglishOverlay, loadLatestEdition, loadSearchIndex } from "./data/briefLoader";
+import { ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, CaretDown } from "@phosphor-icons/react";
+import {
+  loadArchivedEdition,
+  loadBriefManifest,
+  loadEnglishLocaleIndex,
+  loadEnglishOverlay,
+  loadLatestEdition,
+  loadSearchIndex,
+} from "./data/briefLoader";
 import { loadEnglishSearchIndex } from "./data/englishLoader";
 import { ReadingArchive } from "./components/ReadingArchive";
 import { projectEnglishEdition } from "./lib/english-render";
 import { validateEnglishOverlayForRender } from "./lib/locale";
 import { loadReadingCalendar, type ReadingCalendar } from "./lib/reading-calendar";
-import { calendarTitle } from "./lib/calendar-title";
-import { calendarReleaseType } from "./lib/calendar-release-type";
-import { readingHref, readingLanguageHref, readingLead, readingStatus, readingWindow } from "./lib/reading";
-import type { BriefEdition, BriefEntry, BriefManifest, BriefSearchIndex, EnglishLocaleIndex, SectionKey } from "./types";
+import { readingHref, readingLanguageHref, readingLead, readingWindow } from "./lib/reading";
+import type { BriefEdition, BriefEntry, BriefManifest, BriefSearchIndex, EnglishLocaleIndex } from "./types";
 import "./reading.css";
-import { catchupExitHref, catchupLanguageHref, catchupTopicHref } from "./lib/catchup-location";
-import { topicKey } from "./lib/catchup";
+import { catchupExitHref, catchupLanguageHref } from "./lib/catchup-location";
 import { Catchup } from "./components/Catchup";
 import { EditionLoading } from "./components/EditionLoading";
 import { ReadingFrame } from "./components/ReadingFrame";
-import { Photo } from "./components/ReadingPhoto";
-import { weeklyHref } from "./lib/weekly-location";
+import { Headline, Lead, Story, StoryReader, sectionNames, type ReadStory } from "./press/News";
+import { ReleaseIndex, Releases } from "./press/Releases";
+import { OutlookSection } from "./press/OutlookSection";
+import { outlookDate } from "./outlook";
+import { useSectionPosition } from "./press/useSectionPosition";
 
-const sectionOrder: SectionKey[] = ["focus", "releases", "reviews", "news", "industry", "features", "rumors", "observations", "tracking", "upcoming", "search-report"];
-const sectionNames: Record<SectionKey, [string, string]> = {
-  focus: ["重点新闻", "In focus"], releases: ["发售与上线", "Releases"], reviews: ["新作评分", "Reviews"],
-  news: ["游戏动态", "Game news"], industry: ["产业观察", "Industry"], features: ["深读与专访", "Features"],
-  rumors: ["传闻与爆料", "Rumors"], observations: ["延伸观察", "Further reading"], tracking: ["持续跟踪", "Tracking"],
-  upcoming: ["即将发售", "Upcoming"], "search-report": ["检索记录", "Source report"],
-};
-const titleNames = { official_simplified: "官方简中", official_traditional: "官方繁中", common_translation: "常用译名", provisional_translation: "助手暂译（非官方）", unavailable: "暂无官方中文名" };
-const subject = (entry: BriefEntry) => entry.title.title_zh_cn || entry.title.title_en;
 const label = (pair: [string, string], english: boolean) => pair[english ? 1 : 0];
-function Signals({ entry, english }: { entry: BriefEntry; english: boolean }) {
-  const warning = entry.fact_status === "unconfirmed" || entry.time_status !== "verified" || entry.section === "rumors" || entry.entry_flags.includes("rumor");
-  return <div className="r-signals">
-    <span className={warning ? "r-warning" : "r-status"}>{warning && <WarningCircle aria-hidden="true" />}{readingStatus(entry.fact_status, english)}</span>
-    {entry.time_status !== "verified" && <span className="r-warning">{entry.time_status === "date_only" ? (english ? "Date only" : "仅核日期") : (english ? "Time unverified" : "时间待核")}</span>}
-    {(entry.section === "rumors" || entry.entry_flags.includes("rumor")) && entry.fact_status !== "unconfirmed" && <span className="r-warning">{english ? "Rumor" : "传闻"}</span>}
-    {entry.tracking && <span className="r-warning">{english ? "Tracking" : "持续跟踪"}</span>}
-    <time>{entry.beijingTime}</time>
-  </div>;
-}
-
-function Evidence({ entry, english, editionId, lead = false }: { entry: BriefEntry; english: boolean; editionId: string; lead?: boolean }) {
-  return <div className="r-evidence">
-    <div className="r-source-line">
-      {entry.sources[0] && <a href={entry.sources[0].url} target="_blank" rel="noreferrer">{entry.sources[0].label}<ArrowUpRight aria-hidden="true" /></a>}
-      {entry.platforms.length > 0 && <span>{entry.platforms.join(" / ")}</span>}
-      {entry.region && <span>{entry.region}</span>}
-      <a className="r-topic-link" href={catchupTopicHref(topicKey({ titleKey: entry.title.title_key, titleEn: entry.title.title_en }), editionId, english)}>{english ? "Topic history" : "同主题前情"}<ArrowRight aria-hidden="true" /></a>
-    </div>
-    <details><summary>{english ? "Sources & verification" : "来源与核验"}<CaretDown aria-hidden="true" /></summary>
-      <div className="r-evidence-panel">
-        {lead && <p><strong>{english ? "Full headline" : "完整标题"}</strong>{entry.headline}</p>}
-        <p>{entry.verification}</p><p>{entry.timeNote}</p>
-        {!english && <p>{subject(entry)} · {titleNames[entry.title.title_zh_status]}{entry.title.title_zh_cn ? ` · ${entry.title.title_en}` : ""}</p>}
-        <ul>{entry.sources.map((source, index) => <li key={`${source.url}-${index}`}><a href={source.url} target="_blank" rel="noreferrer">{source.label}<ArrowUpRight aria-hidden="true" /></a><span>{english ? source.kind : ({ primary: "一手", secondary: "补充", discovery: "线索" }[source.kind])}</span></li>)}</ul>
-        {!entry.images?.some((asset) => !asset.placeholder) && <p>{entry.imageNote || (english ? "No verified image available." : "暂无可核实配图。")}</p>}
-      </div>
-    </details>
-  </div>;
-}
-
-function Story({ entry, english, editionId }: { entry: BriefEntry; english: boolean; editionId: string }) {
-  const hasPhoto = entry.images?.some((asset) => !asset.placeholder);
-  return <article className={`r-story${hasPhoto ? " r-story--with-photo" : ""}`} id={entry.id}>
-    <div className="r-story-copy">
-      <Signals entry={entry} english={english} />
-      <h3>{entry.headline}</h3><p className="r-summary">{entry.summary}</p>
-      <Evidence entry={entry} english={english} editionId={editionId} />
-    </div>
-    {hasPhoto && <Photo asset={entry.images?.find((asset) => !asset.placeholder)} english={english} />}
-  </article>;
+function fragment(url: URL) {
+  try {
+    return decodeURIComponent(url.hash.slice(1));
+  } catch {
+    return "";
+  }
 }
 
 export interface ReadingProps {
@@ -90,9 +52,13 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
   const requestedId = location.searchParams.get("edition");
   const [loadedEdition, setLoadedEdition] = useState<{ value: BriefEdition; requestedId: string | null; english: boolean }>();
   // A changed URL/language must never render the preceding request's content.
-  const edition = initialEdition ?? (loadedEdition?.requestedId === requestedId && loadedEdition.english === english ? loadedEdition.value : undefined);
+  const edition =
+    initialEdition ??
+    (loadedEdition?.requestedId === requestedId && loadedEdition.english === english ? loadedEdition.value : undefined);
   const [manifest, setManifest] = useState(initialManifest);
-  const [manifestState, setManifestState] = useState<"loading" | "ready" | "error">(initialManifest ? "ready" : initialEdition ? "error" : "loading");
+  const [manifestState, setManifestState] = useState<"loading" | "ready" | "error">(
+    initialManifest ? "ready" : initialEdition ? "error" : "loading"
+  );
   const [manifestRetry, setManifestRetry] = useState(0);
   const [searchIndex, setSearchIndex] = useState(initialSearchIndex);
   const [englishCatalogue, setEnglishCatalogue] = useState<{ canonicalId: string; index: EnglishLocaleIndex }>();
@@ -100,8 +66,11 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
   const [calendar, setCalendar] = useState<ReadingCalendar>();
   const [calendarState, setCalendarState] = useState<"loading" | "ready" | "error">("loading");
   const [calendarRetry, setCalendarRetry] = useState(0);
-  const upcoming = edition?.upcoming.length ? edition.upcoming : calendar?.items ?? [];
-  const calendarFocus = useCalendarFocus(upcoming, edition?.id, manifest?.latest);
+  const upcoming = edition?.upcoming.length ? edition.upcoming : (calendar?.items ?? []);
+  // On the unpinned home page the edition came from latest.json. The focus
+  // resolver still checks its full calendar snapshot before selecting rows.
+  const homeId = !initialEdition && !requestedId && !english ? edition?.id : undefined;
+  const calendarFocus = useCalendarFocus(upcoming, edition?.id, manifest?.latest ?? homeId);
   const calendarGroups = calendarCards(calendarFocus.items);
   const [loadError, setLoadError] = useState("");
   const [searchError, setSearchError] = useState(false);
@@ -112,13 +81,16 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
   const archiveOffset = useRef<number | null>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const [activeArea, setActiveArea] = useState("content");
+  const searchPending = useRef(false);
+  const positionSection = useSectionPosition();
   const pendingCatchupNavigation = useRef<{ open: boolean; anchor: string } | null>(null);
-  const t = (zh: string, en: string) => english ? en : zh;
+  const t = (zh: string, en: string) => (english ? en : zh);
 
   const toggleCatchup = (open: boolean, anchor = "top") => {
     if (open) setSearchRequested(true);
     const url = new URL(window.location.href);
-    if (open) url.searchParams.set("catchup", "1"); else url.searchParams.delete("catchup");
+    if (open) url.searchParams.set("catchup", "1");
+    else url.searchParams.delete("catchup");
     url.hash = open ? "catchup" : anchor;
     pendingCatchupNavigation.current = { open, anchor };
     window.history.pushState({ ...window.history.state, catchupPosition: null, readingSearch: null }, "", url);
@@ -131,13 +103,37 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
     pendingCatchupNavigation.current = null;
     // Move only after React reveals the destination, never on initial load or Back.
     if (navigation.open) document.getElementById("cu-title")?.focus({ preventScroll: true });
-    else if (navigation.anchor === "top") pageRef.current?.querySelector<HTMLButtonElement>(".cu-entry button")?.focus({ preventScroll: true });
-    else {
+    else if (navigation.anchor === "top") {
+      const entry = pageRef.current?.querySelector<HTMLButtonElement>(".cu-entry button");
+      (entry && getComputedStyle(entry.parentElement!).display !== "none"
+        ? entry
+        : pageRef.current?.querySelector<HTMLButtonElement>(".r-menu-open")
+      )?.focus({ preventScroll: true });
+    } else {
       const target = document.getElementById(navigation.anchor);
-      target?.focus({ preventScroll: true });
+      if (!searchPending.current) target?.focus({ preventScroll: true });
       target?.scrollIntoView({ block: "start" });
     }
   }, [catchupOpen]);
+  useLayoutEffect(() => {
+    if (catchupOpen || !searchPending.current) return;
+    searchPending.current = false;
+    const archive = archiveRef.current;
+    archive?.querySelector("input")?.focus({ preventScroll: true });
+    archive?.scrollIntoView({ block: "start", behavior: "instant" });
+    positionSection("archive");
+  }, [location, catchupOpen, positionSection]);
+
+  function openSearch() {
+    setSearchRequested(true);
+    searchPending.current = true;
+    if (catchupOpen) {
+      toggleCatchup(false, "archive");
+      return;
+    }
+    if (window.location.hash !== "#archive") window.history.pushState(null, "", "#archive");
+    syncLocation();
+  }
   useEffect(() => {
     const restore = () => {
       pendingCatchupNavigation.current = null;
@@ -154,10 +150,19 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
   }, []);
   useEffect(() => {
     if (!edition || searchRequested || initialSearchIndex) return;
-    if (typeof IntersectionObserver === "undefined") { setSearchRequested(true); return; }
-    const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) { setSearchRequested(true); observer.disconnect(); }
-    }, { rootMargin: "200px" });
+    if (typeof IntersectionObserver === "undefined") {
+      setSearchRequested(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setSearchRequested(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "200px" }
+    );
     if (archiveRef.current) observer.observe(archiveRef.current);
     return () => observer.disconnect();
   }, [edition, searchRequested, initialSearchIndex]);
@@ -171,29 +176,54 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
       page.style.setProperty("--r-progress", String(remaining > 0 ? Math.min(1, Math.max(0, window.scrollY / remaining)) : 0));
       const archiveTop = archiveRef.current?.getBoundingClientRect().top ?? Infinity;
       const calendarTop = document.getElementById("upcoming")?.getBoundingClientRect().top ?? Infinity;
-      archiveOffset.current = archiveTop <= 160 ? archiveTop : null;
-      setActiveArea(archiveTop <= 160 ? "archive" : calendarTop <= 160 ? "upcoming" : "content");
+      const outlookTop = document.getElementById("outlook")?.getBoundingClientRect().top ?? Infinity;
+      const threshold = Math.min(210, (page.querySelector(".r-header")?.getBoundingClientRect().bottom ?? 100) + 34);
+      archiveOffset.current = archiveTop <= threshold ? archiveTop : null;
+      setActiveArea(
+        archiveTop <= threshold
+          ? "archive"
+          : outlookTop <= threshold
+            ? "outlook"
+            : calendarTop <= threshold
+              ? "upcoming"
+              : "content"
+      );
     };
-    const schedule = () => { if (!frame) frame = window.requestAnimationFrame(measure); };
+    const schedule = () => {
+      if (!frame) frame = window.requestAnimationFrame(measure);
+    };
     measure();
     window.addEventListener("scroll", schedule, { passive: true });
     window.addEventListener("resize", schedule);
-    // Content is visible by default, including when observers are unavailable.
-    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    const observer = !reduced && typeof IntersectionObserver !== "undefined" ? new IntersectionObserver(entries => {
-      entries.forEach(entry => {
-        if (entry.isIntersecting) { (entry.target as HTMLElement).dataset.arrived = "true"; observer?.unobserve(entry.target); }
-      });
-    }, { threshold: 0, rootMargin: "0px 0px -32px 0px" }) : null;
-    page.querySelectorAll(".r-department > header, .r-section-heading").forEach(node => observer?.observe(node));
     const resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
     resizeObserver?.observe(page);
     return () => {
-      window.removeEventListener("scroll", schedule); window.removeEventListener("resize", schedule);
-      window.cancelAnimationFrame(frame); observer?.disconnect(); resizeObserver?.disconnect();
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      window.cancelAnimationFrame(frame);
+      resizeObserver?.disconnect();
       archiveOffset.current = null;
     };
-  }, [edition?.id]);
+  }, [edition?.id, catchupOpen]);
+
+  // Move one rule between the actual labels. Their widths change with
+  // language, user text size and the compact navigation layout.
+  useLayoutEffect(() => {
+    const link = pageRef.current?.querySelector<HTMLElement>(".r-header nav a[aria-current]");
+    const nav = link?.parentElement;
+    if (!link || !nav) return;
+    const update = () => {
+      nav.style.setProperty("--tab-left", link.offsetLeft + "px");
+      nav.style.setProperty("--tab-width", String(link.offsetWidth));
+      nav.style.setProperty("--tab-top", link.offsetTop + link.offsetHeight - 4 + "px");
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(nav);
+    observer.observe(link);
+    return () => observer.disconnect();
+  }, [activeArea, edition?.id, english, catchupOpen]);
 
   // A late manifest can replace the full calendar with a shorter selection and insert the pager.
   // Keep the archive in place only while the reader is actually there.
@@ -208,11 +238,16 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
     if (initialEdition || initialManifest) return;
     const controller = new AbortController();
     setManifestState("loading");
-    void loadBriefManifest(controller.signal).then((value) => {
-      if (!controller.signal.aborted) { setManifest(value); setManifestState("ready"); }
-    }).catch(() => {
-      if (!controller.signal.aborted) setManifestState("error");
-    });
+    void loadBriefManifest(controller.signal)
+      .then((value) => {
+        if (!controller.signal.aborted) {
+          setManifest(value);
+          setManifestState("ready");
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setManifestState("error");
+      });
     return () => controller.abort();
   }, [initialEdition, initialManifest, manifestRetry]);
 
@@ -228,7 +263,7 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
         if (controller.signal.aborted) return;
         // Only an unpinned English home link follows the latest readable translation.
         const targetId = requestedId ?? locales?.latestAvailableEditionId ?? null;
-        const availability = locales?.editions.find(item => item.editionId === targetId);
+        const availability = locales?.editions.find((item) => item.editionId === targetId);
         if (locales && requestedId === null && availability?.status !== "available") {
           throw new Error("No English edition is currently available.");
         }
@@ -253,7 +288,8 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
         }
         if (!controller.signal.aborted) setLoadedEdition({ value: canonical, requestedId, english });
       } catch (error) {
-        if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : t("简报暂时无法读取。", "The edition could not be loaded."));
+        if (!controller.signal.aborted)
+          setLoadError(error instanceof Error ? error.message : t("简报暂时无法读取。", "The edition could not be loaded."));
       }
     })();
     return () => controller.abort();
@@ -262,13 +298,26 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
   useEffect(() => {
     setCalendar(undefined);
     if (!edition) return;
-    if (edition.upcoming.length) { setCalendarState("ready"); return; }
-    if (!manifest) { setCalendarState(manifestState === "error" ? "error" : "loading"); return; }
+    if (edition.upcoming.length) {
+      setCalendarState("ready");
+      return;
+    }
+    if (!manifest) {
+      setCalendarState(manifestState === "error" ? "error" : "loading");
+      return;
+    }
     const controller = new AbortController();
     setCalendarState("loading");
-    void loadReadingCalendar(edition, manifest, english, controller.signal).then((value) => {
-      if (!controller.signal.aborted) { setCalendar(value); setCalendarState("ready"); }
-    }).catch(() => { if (!controller.signal.aborted) setCalendarState("error"); });
+    void loadReadingCalendar(edition, manifest, english, controller.signal)
+      .then((value) => {
+        if (!controller.signal.aborted) {
+          setCalendar(value);
+          setCalendarState("ready");
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCalendarState("error");
+      });
     return () => controller.abort();
   }, [edition, manifest, manifestState, english, calendarRetry]);
 
@@ -278,167 +327,457 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
     setSearchError(false);
     setSearchIndex(undefined);
     const load = english ? loadEnglishSearchIndex : loadSearchIndex;
-    void load(controller.signal).then((index) => { if (!controller.signal.aborted) setSearchIndex(index); }).catch(() => { if (!controller.signal.aborted) setSearchError(true); });
+    void load(controller.signal)
+      .then((index) => {
+        if (!controller.signal.aborted) setSearchIndex(index);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setSearchError(true);
+      });
     return () => controller.abort();
   }, [english, initialSearchIndex, searchRetry, searchRequested]);
 
   useEffect(() => {
     if (!edition) return;
     document.title = `${edition.archiveTitle || t("游戏日报", "Daily Game Brief")} · ${t("游戏圈动态", "Daily Game Brief")}`;
-    let id = "";
-    try { id = decodeURIComponent(window.location.hash.slice(1)); } catch { return; }
-    if (!id || (id === "catchup" && window.history.state?.catchupPosition)) return;
+    const url = new URL(window.location.href);
+    const id = outlookDate(url.hash) !== null ? "outlook" : fragment(url);
+    if (
+      !id ||
+      (id === "catchup" && window.history.state?.catchupPosition) ||
+      (id === "archive" && window.history.state?.readingSearch)
+    )
+      return;
+    if (id === "archive" || id === "outlook" || id === "upcoming") {
+      positionSection(id);
+      return;
+    }
     const frame = requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: "start", behavior: "instant" }));
     return () => cancelAnimationFrame(frame);
-  }, [edition, english]);
+  }, [edition, english, positionSection]);
 
   const lead = edition ? readingLead(edition) : undefined;
-  const otherStories = edition?.entries.filter((entry) => entry.id !== lead?.id) ?? [];
-  const sections = sectionOrder.map((key) => ({ key, entries: otherStories.filter((entry) => entry.section === key && !(entry.showcaseBrief && edition?.showcases?.some(showcase => showcase.entryIds.includes(entry.id)))) })).filter((section) => section.entries.length > 0);
+  const others = edition?.entries.filter((entry) => entry !== lead) ?? [];
+  const sections = [...new Set(others.map((entry) => entry.section))]
+    .map((key) => ({
+      key,
+      entries: others.filter(
+        (entry) =>
+          entry.section === key &&
+          !(entry.showcaseBrief && edition?.showcases?.some((showcase) => showcase.entryIds.includes(entry.id)))
+      ),
+    }))
+    .filter((section) => section.entries.length);
+  const stories = [
+    ...(lead ? [lead] : []),
+    ...sections.flatMap((section) => section.entries),
+    ...others.filter((entry) => entry.showcaseBrief && edition?.showcases?.some((s) => s.entryIds.includes(entry.id))),
+  ];
+  const currentStory = catchupOpen ? -1 : stories.findIndex((entry) => entry.id === fragment(location));
+
+  const openStory: ReadStory = (event, id) => {
+    if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    window.history.pushState({ readingStory: true }, "", "#" + encodeURIComponent(id));
+    syncLocation();
+  };
+  function moveStory(id: string) {
+    window.history.replaceState(window.history.state, "", "#" + encodeURIComponent(id));
+    syncLocation();
+  }
+  function closeStory() {
+    if (window.history.state?.readingStory) {
+      window.history.back();
+      return;
+    }
+    // A shared deep link has no preceding reader entry. Close it in place.
+    const url = new URL(window.location.href);
+    url.hash = "";
+    window.history.replaceState(window.history.state, "", url);
+    setLocation(url);
+    const target = document.getElementById(stories[currentStory]?.id)?.querySelector("h1 a, h3 a") as HTMLAnchorElement | null;
+    requestAnimationFrame(() => {
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: "center", behavior: "instant" });
+    });
+  }
   const archives = useMemo(() => {
     const items = editionsNewestFirst(manifest?.editions ?? []);
     if (!english) return items;
-    const titles = new Map(englishIndex?.editions.flatMap(item => item.status === "available" ? [[item.editionId, item.archiveTitle] as const] : []));
-    return items.filter(item => titles.has(item.id)).map(item => ({ ...item, archiveTitle: titles.get(item.id) }));
+    const titles = new Map(
+      englishIndex?.editions.flatMap((item) => (item.status === "available" ? [[item.editionId, item.archiveTitle] as const] : []))
+    );
+    return items.filter((item) => titles.has(item.id)).map((item) => ({ ...item, archiveTitle: titles.get(item.id) }));
   }, [english, englishIndex, manifest]);
   const position = archives.findIndex((item) => item.id === edition?.id);
   const previous = position >= 0 ? archives[position + 1] : undefined;
   const next = position > 0 ? archives[position - 1] : undefined;
-  const newerChinese = english && position === 0 && edition?.id !== manifest?.latest
-    ? manifest?.editions.find(item => item.id === manifest.latest) : undefined;
+  const newerChinese =
+    english && position === 0 && edition?.id !== manifest?.latest
+      ? manifest?.editions.find((item) => item.id === manifest.latest)
+      : undefined;
   const currentId = edition?.id || requestedId || englishCatalogue?.canonicalId;
-  const switchHref = catchupOpen ? catchupLanguageHref(location.search, !english) : readingLanguageHref(location, currentId, !english);
-  const alternative = englishIndex?.editions.find(item =>
-    item.editionId === englishIndex.latestAvailableEditionId && item.editionId !== currentId);
+  const switchHref = catchupOpen
+    ? catchupLanguageHref(location.search, !english)
+    : readingLanguageHref(location, currentId, !english);
+  const alternative = englishIndex?.editions.find(
+    (item) => item.editionId === englishIndex.latestAvailableEditionId && item.editionId !== currentId
+  );
   const fallbackLocation = new URL(location);
   // A story in the requested issue does not necessarily exist in a different issue.
-  if (!["#archive", "#upcoming", "#catchup", "#content"].includes(location.hash)) fallbackLocation.hash = "";
+  if (outlookDate(location.hash) === null && !["#archive", "#upcoming", "#catchup", "#content"].includes(location.hash))
+    fallbackLocation.hash = "";
 
-  return <ReadingFrame english={english} pageRef={pageRef} switchHref={switchHref}
-    skipHref={!edition ? "#top" : catchupOpen ? "#catchup" : "#content"}
-    skipLabel={!edition ? t("跳到简报状态", "Skip to edition status") : catchupOpen ? t("跳到补课正文", "Skip to catch-up") : t("跳到新闻正文", "Skip to news")}
-    navigation={!loadError && <nav aria-label={t("主导航", "Main navigation")}>{[["content", t("内容", "Content")], ["upcoming", t("日历", "Calendar")], ["archive", t("归档与搜索", "Archive & search")]].map(([id, name]) => <a key={id} href={catchupOpen ? catchupExitHref(location.search, id) : `#${id}`} onClick={event => {
-        if (!catchupOpen || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        event.preventDefault();
-        toggleCatchup(false, id);
-      }} aria-current={!catchupOpen && activeArea === id ? "location" : undefined}>{name}</a>)}</nav>}>
-    {!edition ? <main className="r-loading r-container" id="top" tabIndex={-1} aria-live="polite">
-      {loadError ? <div className="r-recovery">
-        <h1>{t("暂时无法打开这份简报", "This edition is unavailable")}</h1>
-        <p>{loadError}</p>
-        <div className="r-recovery-actions">
-          <button className="r-button" onClick={() => setRetry(value => value + 1)}>{t("重试", "Try again")}</button>
-          <a href={english ? switchHref : readingHref(archives[0]?.id)}>
-            {t(archives.length ? "查看最近归档" : "返回最新一期", "Read in Chinese")}<ArrowRight />
+  return (
+    <ReadingFrame
+      english={english}
+      pageRef={pageRef}
+      switchHref={switchHref}
+      edition={edition}
+      onTopics={edition ? () => toggleCatchup(true) : undefined}
+      onSearch={edition ? openSearch : undefined}
+      skipHref={!edition ? "#top" : catchupOpen ? "#catchup" : "#content"}
+      skipLabel={
+        !edition
+          ? t("跳到简报状态", "Skip to edition status")
+          : catchupOpen
+            ? t("跳到主题追踪", "Skip to topics")
+            : t("跳到新闻正文", "Skip to news")
+      }
+      navigation={
+        edition && (
+          <nav aria-label={t("主导航", "Main navigation")}>
+            {[
+              ["content", t("内容", "News")],
+              ["upcoming", t("日历", "Calendar")],
+              ["outlook", t("风向", "Outlook")],
+              ["archive", t("往期", "Archive")],
+            ].map(([id, name]) => (
+              <a
+                key={id}
+                href={catchupOpen ? catchupExitHref(location.search, id) : `#${id}`}
+                onClick={(event) => {
+                  if (
+                    event.defaultPrevented ||
+                    event.button !== 0 ||
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    event.shiftKey ||
+                    event.altKey
+                  )
+                    return;
+                  if (!catchupOpen) {
+                    positionSection(id);
+                    return;
+                  }
+                  event.preventDefault();
+                  toggleCatchup(false, id);
+                }}
+                aria-current={!catchupOpen && activeArea === id ? "location" : undefined}
+              >
+                {name}
+              </a>
+            ))}
+          </nav>
+        )
+      }
+    >
+      {!edition ? (
+        <main className="r-loading r-container" id="top" tabIndex={-1} aria-live="polite">
+          {loadError ? (
+            <div className="r-recovery">
+              <h1>{t("暂时无法打开这份简报", "This edition is unavailable")}</h1>
+              <p>{loadError}</p>
+              <div className="r-recovery-actions">
+                <button className="r-button" onClick={() => setRetry((value) => value + 1)}>
+                  {t("重试", "Try again")}
+                </button>
+                <a href={english ? switchHref : readingHref(archives[0]?.id)}>
+                  {t(archives.length ? "查看最近归档" : "返回最新一期", "Read in Chinese")}
+                  <ArrowRight />
+                </a>
+              </div>
+              {english && alternative?.status === "available" && (
+                <a className="r-english-alternative" href={readingLanguageHref(fallbackLocation, alternative.editionId, true)}>
+                  <span>
+                    Latest available English edition · <time>{alternative.editionId.slice(0, 10)}</time>
+                  </span>
+                  <strong>{alternative.archiveTitle}</strong>
+                  <ArrowRight />
+                </a>
+              )}
+            </div>
+          ) : (
+            <EditionLoading english={english} />
+          )}
+        </main>
+      ) : (
+        <main className="r-container" id="top">
+          {catchupOpen && (
+            <Catchup
+              index={searchIndex}
+              english={english}
+              error={searchError}
+              onRetry={() => setSearchRetry((value) => value + 1)}
+              onClose={() => toggleCatchup(false)}
+              onLocationChange={syncLocation}
+            />
+          )}
+          <div hidden={catchupOpen}>
+            <section className="r-lead" id="content" tabIndex={-1} aria-labelledby="r-edition-title">
+              {lead ? (
+                <Lead entry={lead} edition={edition} english={english} open={openStory} />
+              ) : (
+                <>
+                  <h1 id="r-edition-title">{edition.archiveTitle || t("游戏日报", "Daily Game Brief")}</h1>
+                  <p>{t("本期暂无新闻条目。", "There are no stories in this edition.")}</p>
+                </>
+              )}
+            </section>
+            {sections.length > 0 && (
+              <div className="r-news-layout">
+                <div className="r-news-flow">
+                  {sections.map(({ key, entries }) => (
+                    <section
+                      className="r-department"
+                      id={key === "focus" ? "focus-news" : key === "upcoming" ? "release-news" : key}
+                      tabIndex={-1}
+                      aria-label={label(sectionNames[key], english)}
+                      key={key}
+                    >
+                      <h2 className="r-sr-only">{label(sectionNames[key], english)}</h2>
+                      {entries.map((entry) => (
+                        <Story key={entry.id} entry={entry} editionId={edition.id} english={english} open={openStory} />
+                      ))}
+                    </section>
+                  ))}
+                </div>
+                <ReleaseIndex groups={calendarGroups} english={english} />
+              </div>
+            )}
+            {edition.showcases?.map((showcase) => (
+              <section
+                className="r-department r-showcase"
+                id={showcase.id}
+                tabIndex={-1}
+                key={showcase.id}
+                aria-labelledby={`heading-${showcase.id}`}
+              >
+                <header>
+                  <h2 id={`heading-${showcase.id}`}>{english ? showcase.titleEn : showcase.title}</h2>
+                  <span>{showcase.covered}</span>
+                </header>
+                <p className="r-department-note">
+                  {showcase.status === "complete"
+                    ? t(
+                        "本场实质公告已全部收录；重复展示已合并。",
+                        "All substantive announcements covered; repeated presentations merged."
+                      )
+                    : t(
+                        "本场内容尚在补齐，地区版本与未核验公告仍在核对。",
+                        "Coverage is still being completed, including regional broadcasts and unverified announcements."
+                      )}
+                </p>
+                {showcase.entryIds
+                  .map((id) => edition.entries.find((entry) => entry.id === id))
+                  .filter((entry): entry is BriefEntry => Boolean(entry))
+                  .map((entry) =>
+                    entry.showcaseBrief &&
+                    entry.id !== lead?.id &&
+                    edition.showcases?.find((group) => group.entryIds.includes(entry.id))?.id === showcase.id ? (
+                      <Story key={entry.id} entry={entry} editionId={edition.id} english={english} open={openStory} />
+                    ) : (
+                      <p className="r-showcase-link" key={entry.id}>
+                        <a
+                          href={"#" + encodeURIComponent(entry.id)}
+                          aria-haspopup="dialog"
+                          onClick={(event) => openStory(event, entry.id)}
+                        >
+                          {entry.headline}
+                          <ArrowUpRight aria-hidden="true" />
+                        </a>
+                      </p>
+                    )
+                  )}
+              </section>
+            ))}
+
+            <Releases
+              edition={edition}
+              groups={calendarGroups}
+              calendar={calendar}
+              focus={calendarFocus}
+              state={calendarState}
+              english={english}
+              retry={
+                !initialEdition || manifest
+                  ? () => (manifest ? setCalendarRetry((value) => value + 1) : setManifestRetry((value) => value + 1))
+                  : undefined
+              }
+            />
+            <OutlookSection english={english} />
+            {currentStory >= 0 && (
+              <StoryReader
+                index={currentStory}
+                entries={stories}
+                edition={edition}
+                english={english}
+                move={moveStory}
+                close={closeStory}
+              />
+            )}
+
+            {manifest && (
+              <nav className="r-pager" aria-label={t("期次导航", "Edition navigation")}>
+                {previous ? (
+                  <a href={readingHref(previous.id, undefined, english)}>
+                    <small>
+                      {t("上一期", "Previous edition")} · {previous.date}
+                    </small>
+                    <span>
+                      <ArrowLeft />
+                      <Headline text={previous.archiveTitle || t("上期简报", "Previous edition")} period />
+                    </span>
+                  </a>
+                ) : (
+                  <span className="r-pager-boundary">{t("已是最早一期", "First edition")}</span>
+                )}
+                {next ? (
+                  <a href={readingHref(next.id, undefined, english)}>
+                    <small>
+                      {t("下一期", "Next edition")} · {next.date}
+                    </small>
+                    <span>
+                      <Headline text={next.archiveTitle || t("下期简报", "Next edition")} period />
+                      <ArrowRight />
+                    </span>
+                  </a>
+                ) : newerChinese ? (
+                  <a href={readingHref(newerChinese.id)}>
+                    <small>Latest available in English · {edition.date}</small>
+                    <span>
+                      Read the latest in Chinese · {newerChinese.date}
+                      <ArrowRight />
+                    </span>
+                  </a>
+                ) : (
+                  <span className="r-pager-boundary">
+                    {t("已是最新一期", "Latest edition")}
+                    <small>
+                      {t("下期计划：", "Next scheduled: ")}
+                      {edition.nextEditionAt}
+                    </small>
+                  </span>
+                )}
+              </nav>
+            )}
+
+            <ReadingArchive
+              ref={archiveRef}
+              english={english}
+              editionId={edition.id}
+              editions={archives}
+              manifestState={manifestState}
+              retryManifest={initialEdition ? undefined : () => setManifestRetry((value) => value + 1)}
+              searchIndex={searchIndex}
+              searchError={searchError}
+              requestSearch={() => setSearchRequested(true)}
+              retrySearch={() => setSearchRetry((value) => value + 1)}
+              search={location.search}
+              onLocationChange={syncLocation}
+            />
+
+            <details className="r-edition-directory" id="edition-directory">
+              <summary>
+                {t(`本期 ${edition.entries.length} 条新闻 · 浏览目录`, `${edition.entries.length} stories · Browse contents`)}
+                <CaretDown />
+              </summary>
+              {(sections.length > 0 || Boolean(edition.showcases?.length)) && (
+                <nav className="r-section-nav" aria-label={t("本期栏目", "Edition sections")}>
+                  {sections.map(({ key, entries }) => (
+                    <a key={key} href={`#${key === "focus" ? "focus-news" : key === "upcoming" ? "release-news" : key}`}>
+                      {label(sectionNames[key], english)}
+                      <span>{entries.length}</span>
+                    </a>
+                  ))}
+                  {edition.showcases?.map((showcase) => (
+                    <a key={showcase.id} href={`#${showcase.id}`}>
+                      {english ? showcase.titleEn : showcase.title}
+                    </a>
+                  ))}
+                </nav>
+              )}
+              <nav aria-label={t("本期新闻目录", "Edition contents")}>
+                <ol>
+                  {edition.entries.map((entry) => (
+                    <li key={entry.id}>
+                      <a
+                        href={"#" + encodeURIComponent(entry.id)}
+                        aria-haspopup="dialog"
+                        onClick={(event) => openStory(event, entry.id)}
+                      >
+                        {entry.headline}
+                      </a>
+                    </li>
+                  ))}
+                </ol>
+              </nav>
+            </details>
+            <details className="r-edition-note" id="edition-note">
+              <summary>
+                {t("本期说明与检索记录", "Edition details & source report")}
+                <CaretDown aria-hidden="true" />
+              </summary>
+              <div>
+                <dl>
+                  <div>
+                    <dt>{t("信息窗口", "Evidence window")}</dt>
+                    <dd>{readingWindow(edition)}</dd>
+                  </div>
+                  <div>
+                    <dt>{t("计划发布", "Scheduled release")}</dt>
+                    <dd>{edition.plannedAt}</dd>
+                  </div>
+                  <div>
+                    <dt>{t("生成时间", "Generated")}</dt>
+                    <dd>{edition.generatedAt}</dd>
+                  </div>
+                </dl>
+                {edition.sourceReport && (
+                  <>
+                    <h3>{t("已检查来源", "Sources checked")}</h3>
+                    <p>{edition.sourceReport.checked.join(" / ")}</p>
+                    <h3>{t("访问受限", "Limited access")}</h3>
+                    <p>{edition.sourceReport.limited.join(" / ") || t("无", "None")}</p>
+                    <p>{edition.sourceReport.note}</p>
+                  </>
+                )}
+              </div>
+            </details>
+          </div>
+        </main>
+      )}
+      <footer className="r-footer r-container">
+        <div>
+          <strong>{t("游戏圈动态", "Daily Game Brief")}</strong>
+          <p>{t("编辑与维护 · Fallw1nd-津秋", "Edited and maintained by Fallw1nd-津秋")}</p>
+        </div>
+        <div>
+          <a href="https://space.bilibili.com/11108421" target="_blank" rel="noreferrer">
+            B站
+            <ArrowUpRight aria-hidden="true" />
+          </a>
+          <a href="https://xiaoheihe.cn/app/user/profile/16936553" target="_blank" rel="noreferrer">
+            {t("小黑盒", "HeyBox")}
+            <ArrowUpRight aria-hidden="true" />
+          </a>
+          <span>{t("公众号 · 芳墨集", "WeChat · 芳墨集")}</span>
+          <a href="#top">
+            {t("返回顶部", "Back to top")}
+            <ArrowUp />
           </a>
         </div>
-        {english && alternative?.status === "available" && (
-          <a className="r-english-alternative" href={readingLanguageHref(fallbackLocation, alternative.editionId, true)}>
-            <span>Latest available English edition · <time>{alternative.editionId.slice(0, 10)}</time></span>
-            <strong>{alternative.archiveTitle}</strong><ArrowRight />
-          </a>
-        )}
-      </div> : <EditionLoading english={english} />}
-    </main> : <main className="r-container" id="top">
-      {catchupOpen && <Catchup index={searchIndex} english={english} error={searchError} onRetry={() => setSearchRetry(value => value + 1)} onClose={() => toggleCatchup(false)} onLocationChange={syncLocation} />}
-      <div hidden={catchupOpen}>
-      <div className="r-edition-bar">
-      <div className="r-edition-line"><span><time>{edition.date.replaceAll("-", ".")}</time><span>NO.{String(edition.issueNumber).padStart(3, "0")}</span><span>{t("北京时间", "Beijing time")}</span></span></div>
-      <div className="cu-entry">
-        <a className="r-weekly-link" href={weeklyHref("latest", currentId, english)}><Newspaper aria-hidden="true" />{t("周刊", "Weekly · 中文")}</a>
-        <button onClick={() => toggleCatchup(true)}><BookOpen aria-hidden="true" />{t("离线补课", "Catch up")}</button>
-      </div>
-      </div>
-      <section className="r-lead" id="content" tabIndex={-1} aria-labelledby="r-edition-title">
-        {lead ? <article id={lead.id} className={`r-lead-grid${lead.images?.some((asset) => !asset.placeholder) ? "" : " r-lead-grid--text"}`}>
-          <div className="r-lead-copy"><div className="r-eyebrow">{t("本期头条", "The lead")}<span>{label(sectionNames[lead.section], english)}</span></div>
-            <h1 id="r-edition-title">{edition.archiveTitle || lead.headline}</h1><p className="r-lead-summary">{lead.summary}</p>
-            <Signals entry={lead} english={english} /><Evidence entry={lead} english={english} editionId={edition.id} lead />
-          </div><Photo asset={lead.images?.find((asset) => !asset.placeholder)} lead english={english} />
-        </article> : <><h1 id="r-edition-title">{edition.archiveTitle || t("游戏日报", "Daily Game Brief")}</h1><p>{t("本期暂无新闻条目。", "There are no stories in this edition.")}</p></>}
-      </section>
-
-      {(sections.length > 0 || Boolean(edition.showcases?.length)) && (
-        <nav className="r-section-nav" aria-label={t("本期栏目", "Edition sections")}>
-          {sections.map(({ key, entries }) => (
-            <a key={key} href={`#${key === "focus" ? "focus-news" : key}`}>
-              {label(sectionNames[key], english)}<span>{entries.length}</span>
-            </a>
-          ))}
-          {edition.showcases?.map(showcase => (
-            <a key={showcase.id} href={`#${showcase.id}`}>{english ? showcase.titleEn : showcase.title}</a>
-          ))}
-        </nav>
-      )}
-      {otherStories.length > 0 && <div className="r-news-layout"><div className="r-news-flow">
-        {sections.map((section) => <section className="r-department" id={section.key === "focus" ? "focus-news" : section.key} tabIndex={-1} key={section.key} aria-labelledby={`r-section-${section.key}`}>
-          <header><h2 id={`r-section-${section.key}`}>{label(sectionNames[section.key], english)}</h2><span>{section.entries.length.toString().padStart(2, "0")}</span></header>
-          {section.key === "observations" && <p className="r-department-note">{t("补遗与跨窗口观察，不计入本轮新增。", "Supplements and cross-window observations, separate from new reports.")}</p>}
-          {section.entries.map((entry) => <Story key={entry.id} entry={entry} english={english} editionId={edition.id} />)}
-        </section>)}
-      </div>
-        <aside className="r-overview">
-          <div className="r-overview-sticky">
-            <h2>{t("精选速览", "Selected stories")}</h2>
-            <p>{t(`本期 ${edition.entries.length} 条 · 以下精选 ${Math.min(5, otherStories.length)} 条`, `${edition.entries.length} stories · ${Math.min(5, otherStories.length)} selected`)}</p>
-            <ol>{otherStories.slice(0, 5).map((entry, index) => (
-              <li key={entry.id}>
-                <a href={`#${entry.id}`}>
-                  <span className="r-overview-index" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
-                  <small>{label(sectionNames[entry.section], english)}</small>
-                  <span>{entry.headline}</span>
-                </a>
-              </li>
-            ))}</ol>
-            <a className="r-overview-archive" href="#archive"><MagnifyingGlass aria-hidden="true" />{t("查找往期新闻", "Search past stories")}</a>
-          </div>
-        </aside>
-      </div>}
-
-      {edition.showcases?.map(showcase => <section className="r-department r-showcase" id={showcase.id} tabIndex={-1} key={showcase.id} aria-labelledby={`heading-${showcase.id}`}>
-        <header><h2 id={`heading-${showcase.id}`}>{english ? showcase.titleEn : showcase.title}</h2><span>{showcase.covered}</span></header>
-        <p className="r-department-note">{showcase.status === "complete" ? t("本场实质公告已全部收录；重复展示已合并。", "All substantive announcements covered; repeated presentations merged.") : t("本场内容尚在补齐，地区版本与未核验公告仍在核对。", "Coverage is still being completed, including regional broadcasts and unverified announcements.")}</p>
-        {showcase.entryIds.map(id => edition.entries.find(entry => entry.id === id)).filter((entry): entry is BriefEntry => Boolean(entry)).map(entry => entry.showcaseBrief && entry.id !== lead?.id && edition.showcases?.find(group => group.entryIds.includes(entry.id))?.id === showcase.id ? <Story key={entry.id} entry={entry} english={english} editionId={edition.id} /> : <p className="r-showcase-link" key={entry.id}><a href={`#${entry.id}`}>{entry.headline}<ArrowUpRight aria-hidden="true" /></a></p>)}
-      </section>)}
-
-      {<section className="r-calendar" id="upcoming" tabIndex={-1} aria-labelledby="r-calendar-title"><header className="r-section-heading"><div><span className="r-eyebrow">{t("发售日历", "Release calendar")}</span><h2 id="r-calendar-title">{t("未来15天发售", "The next 15 days")}</h2></div><span>{t(`${calendarGroups.length} 个游戏日程`, `${calendarGroups.length} game date${calendarGroups.length === 1 ? "" : "s"}`)}</span></header>
-        <p className="r-calendar-note">{t(`以本期 ${edition.date} 为基准，展示次日起15天内的发售计划。`, `Scheduled releases in the 15 days after this edition, ${edition.date}.`)}</p>
-        <CalendarFocusControl focus={calendarFocus} english={english} />
-        {!calendar && edition.sourceReport?.calendarReview && [...edition.sourceReport.calendarReview.pages, ...edition.sourceReport.calendarReview.platforms].some(row => row.status === "deferred") && <p className="r-calendar-note r-warning">{t("本期发售日历尚未完成复核，包含沿用计划，也可能遗漏新公布或调整的发售日期。请以各条目官方来源为准。", "Calendar review is incomplete. Some plans are carried forward; newly announced or changed dates may be missing. Check the official sources linked below.")}</p>}
-        {calendar && upcoming.length > 0 && <p className="r-calendar-note r-warning">{t(`沿用 ${calendar.sourceDate} 收录的计划，本期未重新核验；日期如有调整，请以来源公告为准。`, `Plans recorded on ${calendar.sourceDate}, not reverified for this edition. Check the linked sources for schedule changes.`)} <a href={readingHref(calendar.sourceId, "upcoming", english)}>{t("查看原期日历", "View source edition")}<ArrowRight /></a></p>}
-        {!upcoming.length && <div className="r-calendar-empty" role="status">{calendarState === "loading" ? t("正在读取发售日历…", "Loading release calendar…") : calendarState === "error" ? <>{t("发售日历暂时无法读取。", "The release calendar could not be loaded.")} {(!initialEdition || manifest) && <button className="r-button" onClick={() => manifest ? setCalendarRetry((value) => value + 1) : setManifestRetry((value) => value + 1)}>{t("重试", "Try again")}</button>}</> : t("这15天内暂无已收录的发售计划，不代表没有游戏发售。", "No release plans recorded for this window. This does not mean no games are releasing.")}</div>}
-        <div className="r-calendar-list">{calendarGroups.map(({ item, variants }) => { const name = calendarTitle(item.title, english); return <article key={item.id} className="r-calendar-item">
-        {item.cover && !item.cover.placeholder ? <Photo asset={item.cover} cover english={english} /> : <div className="r-cover-unavailable"><ImageSquare /><span>{t("暂无核实封面", "No verified cover")}</span></div>}<div><time className="r-calendar-date" dateTime={item.date.length === 10 ? item.date : undefined} title={item.date}>{item.date.length === 10 ? item.date.slice(5).replace("-", ".") : item.date}</time><h3>{name.primary}</h3>{name.original && <p className="r-calendar-original" lang="en">{name.original}</p>}{variants.length > 1 && <p className="r-calendar-group-note">{t("同游戏同日安排，按平台保留来源", "Same game and date; platform sources retained")}</p>}{variants.map(variant => <div className="calendar-platform-record" key={variant.id} data-calendar-record={variant.id}><p>{[variant.platforms.join(" / "), variant.region, calendarReleaseType(variant.releaseType, english)].filter(Boolean).join(" · ")}</p>{variant.note && !english && (/API|appids=|字段|解析/.test(variant.note) ? <details className="r-calendar-evidence"><summary>日期依据与核验说明</summary><p>{variant.note}</p></details> : <p>{variant.note}</p>)}<a href={variant.source.url} target="_blank" rel="noreferrer">{variant.source.label}<ArrowUpRight aria-hidden="true" /></a>{!variant.cover && <small>{english ? "No verified cover available" : variant.coverNote || "暂无可核实封面"}</small>}</div>)}</div>
-      </article>; })}</div></section>}
-
-      {manifest && <nav className="r-pager" aria-label={t("期次导航", "Edition navigation")}>
-        {previous ? <a href={readingHref(previous.id, undefined, english)}><small>{t("上一期", "Previous edition")} · {previous.date}</small><span><ArrowLeft />{previous.archiveTitle}</span></a> : <span className="r-pager-boundary">{t("已是最早一期", "First edition")}</span>}
-        {next ? (
-          <a href={readingHref(next.id, undefined, english)}>
-            <small>{t("下一期", "Next edition")} · {next.date}</small>
-            <span>{next.archiveTitle}<ArrowRight /></span>
-          </a>
-        ) : newerChinese ? (
-          <a href={readingHref(newerChinese.id)}>
-            <small>Latest available in English · {edition.date}</small>
-            <span>Read the latest in Chinese · {newerChinese.date}<ArrowRight /></span>
-          </a>
-        ) : (
-          <span className="r-pager-boundary">{t("已是最新一期", "Latest edition")}
-            <small>{t("下期计划：", "Next scheduled: ")}{edition.nextEditionAt}</small>
-          </span>
-        )}
-      </nav>}
-
-      <ReadingArchive ref={archiveRef} english={english} editionId={edition.id} editions={archives}
-        manifestState={manifestState} retryManifest={initialEdition ? undefined : () => setManifestRetry(value => value + 1)}
-        searchIndex={searchIndex} searchError={searchError} requestSearch={() => setSearchRequested(true)}
-        retrySearch={() => setSearchRetry(value => value + 1)} search={location.search} onLocationChange={syncLocation} />
-
-      <details className="r-edition-directory"><summary>{t(`本期 ${edition.entries.length} 条新闻 · 浏览目录`, `${edition.entries.length} stories · Browse contents`)}<CaretDown /></summary><nav aria-label={t("本期新闻目录", "Edition contents")}><ol>{edition.entries.map(entry => <li key={entry.id}><a href={`#${entry.id}`}>{entry.headline}</a></li>)}</ol></nav></details>
-      <details className="r-edition-note" id="edition-note"><summary>{t("本期说明与检索记录", "Edition details & source report")}<CaretDown aria-hidden="true" /></summary><div><dl><div><dt>{t("信息窗口", "Evidence window")}</dt><dd>{readingWindow(edition)}</dd></div><div><dt>{t("计划发布", "Scheduled release")}</dt><dd>{edition.plannedAt}</dd></div><div><dt>{t("生成时间", "Generated")}</dt><dd>{edition.generatedAt}</dd></div></dl>{edition.sourceReport && <><h3>{t("已检查来源", "Sources checked")}</h3><p>{edition.sourceReport.checked.join(" / ")}</p><h3>{t("访问受限", "Limited access")}</h3><p>{edition.sourceReport.limited.join(" / ") || t("无", "None")}</p><p>{edition.sourceReport.note}</p></>}</div></details>
-      </div>
-    </main>}
-    <footer className="r-footer r-container"><div><strong>{t("游戏圈动态", "Daily Game Brief")}</strong><p>{t("编辑与维护 · Fallw1nd-津秋", "Edited and maintained by Fallw1nd-津秋")}</p></div><div><a href="https://space.bilibili.com/11108421" target="_blank" rel="noreferrer">B站<ArrowUpRight aria-hidden="true" /></a><a href="https://xiaoheihe.cn/app/user/profile/16936553" target="_blank" rel="noreferrer">{t("小黑盒", "HeyBox")}<ArrowUpRight aria-hidden="true" /></a><span>{t("微信公众号：芳墨集", "WeChat: 芳墨集")}</span><a href="#top">{t("返回顶部", "Back to top")}<ArrowUp /></a></div></footer>
-  </ReadingFrame>;
+      </footer>
+    </ReadingFrame>
+  );
 }

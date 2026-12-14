@@ -25,4 +25,4 @@ npm run check
 
 用 `npm run news:trails` 可在本地从已归档的简报生成一份有上限的跟踪清单。[新闻小尾巴说明](docs/NEWS_TRAILS.md)介绍分级、回查、周刊取材和失效条件。跟踪清单不写回日报。
 
-[游戏圈周刊](https://fallw1nd.github.io/daily-game-brief/?weekly=latest)按周整合往期新闻、已公布日程和有依据的预测。站点构建只使用公开归档及已收录的稿件。可用 `npm run weekly:audit` 核查成稿和回放试刊，用 `npm run weekly:export` 导出离线版。生成新稿和核查预测的方法见[周刊说明](docs/WEEKLY.md)。
+[日报头版](docs/FRONT_PAGE.md)按内容、日历、风向、往期排列。[风向](https://fallw1nd.github.io/daily-game-brief/#outlook)每周更新，支持查看报道依据和回看。旧的[周刊链接](https://fallw1nd.github.io/daily-game-brief/?weekly=latest)继续可用。站点构建只使用公开归档及已收录的稿件。可用 `npm run weekly:audit` 核查成稿和回放试刊，用 `npm run weekly:export` 导出离线版。生成新稿和核查预测的方法见[周刊说明](docs/WEEKLY.md)。

@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, CaretDown } from "@phosph
 import { ReadingFrame } from "../components/ReadingFrame";
 import { Photo } from "../components/ReadingPhoto";
 import { readingHref, readingStatus } from "../lib/reading";
+import { legacyOutlookHref } from "../outlook/location";
 import { weeklyHref } from "../lib/weekly-location";
 import { readWeekly, weeklyDates, type WeeklyIssue } from "./catalog";
 import "./weekly.css";
@@ -163,6 +164,7 @@ export default function WeeklyApp({ offlineCovers }: { offlineCovers?: Record<st
   const english = params.get("backLang") === "en";
   const href = (date: string) => weeklyHref(date, editionId, english, offlineCovers ? "" : undefined);
   const daily = readingHref(editionId, undefined, english);
+  const outlook = !offlineCovers && legacyOutlookHref(new URL(window.location.href));
   const [issue, setIssue] = useState<WeeklyIssue>();
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -217,7 +219,8 @@ export default function WeeklyApp({ offlineCovers }: { offlineCovers?: Record<st
     <nav aria-label="主导航">
       <a href={daily}>{english ? "英文日报" : "日报"}</a>
       <a href={daily + "#upcoming"}>日历</a>
-      <a href={daily + "#archive"}>归档与搜索</a>
+      {outlook && <a href={outlook}>风向</a>}
+      <a href={daily + "#archive"}>往期</a>
     </nav>
   }>
     <main id="weekly" className="ww r-container" tabIndex={-1}>

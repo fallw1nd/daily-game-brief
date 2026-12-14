@@ -46,7 +46,7 @@ it("does not write preferences on mount, and pinning does not change dates, hist
   expect(document.querySelectorAll(".cu-story")).toHaveLength(1);
   expect(document.querySelector(".cu-pin-count")?.textContent).toBe("1");
   expect(index).toEqual(before);
-  expect(document.querySelector(".cu-pins")?.textContent).toContain("不同步、不发送通知");
+  expect(document.querySelector(".cu-pins")?.textContent).toContain("仅保存在此浏览器");
 });
 it("restores pins with current-language labels on remount, retaining canonical identity and current date counts", async () => {
   await render(); await click("设为常看主题");
@@ -68,7 +68,7 @@ it("shares only the selected topic, never the private pin list", async () => {
   localStorage.setItem(pinnedTopicsKey, '["gta-online","grand-theft-auto-vi"]');
   const write = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: write } });
-  await render(); await click("复制这份补课");
+  await render(); await click("复制链接");
   const url = new URL(write.mock.calls[0][0]);
   expect(url.searchParams.get("cuTopic")).toBe("grand-theft-auto-vi");
   expect(url.href).not.toContain("gta-online");

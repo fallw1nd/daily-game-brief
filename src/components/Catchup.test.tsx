@@ -17,7 +17,7 @@ it('supports English coverage and empty index',async()=>{await render({english:t
 
 it('keeps provisional naming separate from official event evidence', async()=>{ const provisional = {...index.entries[1], titleZhCn:'游戏甲（Game A，暂译）',titleStatus:'provisional_translation' as const,factStatus:'official' as const,section:'news' as const};await render({index:{...index,entries:[provisional]}});expect(document.querySelector('.cu-story-meta')?.textContent).toContain('译名：助手暂译（非官方）');expect(document.querySelector('.cu-story-meta')?.textContent).toContain('官方消息');expect(document.querySelector('.cu-story-meta')?.textContent).not.toContain('传闻 / 未证实');await render({english:true,index:{...index,entries:[provisional]}});expect(document.querySelector('.cu-story-meta')?.textContent).not.toContain('助手暂译');});
 
-it('shows production copy by default and an explicit badge only in review wrappers',async()=>{await render();expect(document.querySelector('.cu-top')?.textContent).toContain('从已发布日报中整理');expect(document.querySelector('.cu-top')?.textContent).not.toContain('功能预览');await render({reviewOnly:true});expect(document.querySelector('.cu-top')?.textContent).toContain('功能预览 · 独立审阅快照');});
+it('shows production copy by default and an explicit badge only in review wrappers',async()=>{await render();expect(document.querySelector('.cu-top')?.textContent).toBe('回到日报');expect(document.querySelector('.cu-top')?.textContent).not.toContain('功能预览');await render({reviewOnly:true});expect(document.querySelector('.cu-top')?.textContent).toContain('功能预览 · 独立审阅快照');});
 
 
 it('restores a linked topic, dates and expanded result count after remount and popstate', async () => {
@@ -57,13 +57,13 @@ it('copies a stable date range and provides a selectable fallback if clipboard i
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
   await render();
-  await click('复制这份补课');
+  await click('复制链接');
   const url = new URL(writeText.mock.calls[0][0]);
   expect(url.searchParams.get('cuFrom')).toBe('2026-10-13');
   expect(url.searchParams.get('cuTo')).toBe('2026-10-19');
   expect(document.querySelector('.cu-share [role=status]')?.textContent).toContain('链接已复制');
   writeText.mockRejectedValue(new Error('Clipboard blocked'));
-  await click('复制这份补课');
+  await click('复制链接');
   expect(document.querySelector<HTMLInputElement>('.cu-share input')?.value).toBe(url.href);
   await click('近 30 天');
   expect(document.querySelector('.cu-share input')).toBeNull();
@@ -74,7 +74,7 @@ it('does not announce a stale clipboard response after the filters change', asyn
   let complete!: () => void;
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => new Promise<void>(resolve => { complete = resolve; }) } });
   await render();
-  await click('复制这份补课');
+  await click('复制链接');
   await click('全部收录');
   await act(async () => complete());
   expect(document.querySelector('.cu-share [role=status]')?.textContent).toBe('');
@@ -124,7 +124,7 @@ it.each([false, true])('shows one reviewed GTA VI dossier from an old link while
   });
   const copy = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: copy } });
-  await click(english ? 'Copy catch-up link' : '复制这份补课');
+  await click(english ? 'Copy link' : '复制链接');
   expect(new URL(copy.mock.calls[0][0]).searchParams.get('cuTopic')).toBe('grand-theft-auto-vi');
   expect(gtaIndex).toEqual(before);
 });

@@ -1,8 +1,8 @@
 import React from "react";
 import { createPortal } from "react-dom";
 import ReactDOM from "react-dom/client";
-import "./styles.css";
-import "./locale.css";
+// Keep web font URLs out of the standalone, offline weekly export.
+import "./press/type/fonts.css";
 import "./reading.css";
 import { LoadingPage } from "./components/EditionLoading";
 import { readingHref } from "./lib/reading";

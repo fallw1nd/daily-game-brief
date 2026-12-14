@@ -77,7 +77,7 @@ it.each(groups.flatMap(group => group.aliases.flatMap(alias => [false, true].map
   expect(document.querySelector(".cu-timeline")?.textContent).toContain(english ? "Official" : "官方消息");
   const copy = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: copy } });
-  const copyButton = [...document.querySelectorAll("button")].find(button => button.textContent === (english ? "Copy catch-up link" : "复制这份补课"))!;
+  const copyButton = [...document.querySelectorAll("button")].find(button => button.textContent === (english ? "Copy link" : "复制链接"))!;
   await act(async () => copyButton.click());
   const shared = new URL(copy.mock.calls[0][0]);
   expect(shared.searchParams.get("cuTopic")).toBe(group.canonical);
