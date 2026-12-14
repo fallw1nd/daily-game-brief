@@ -1,14 +1,6 @@
 import { classifyTitleSource } from "./title-knowledge.mjs";
 import { getRegisteredTitleTranslation } from "./title-translations.mjs";
 
-export function normalizeTitleHintText(value) {
-  return String(value || "")
-    .normalize("NFKC")
-    .toLocaleLowerCase("zh-CN")
-    .replace(/[\s\p{P}\p{S}]+/gu, "")
-    .trim();
-}
-
 export function titleKeyFromSubject(subjectKey) {
   return String(subjectKey || "")
     .normalize("NFKC")

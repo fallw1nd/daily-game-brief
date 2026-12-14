@@ -89,8 +89,3 @@ export function validateEditorialSubmission({ branchName, packet, editorial, pac
   }
   return [...new Set(errors)];
 }
-
-export function assertEditorialSubmission(value) {
-  const errors = validateEditorialSubmission(value);
-  if (errors.length) throw new Error(`Editorial submission is invalid:\n- ${errors.join("\n- ")}`);
-}

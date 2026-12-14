@@ -63,6 +63,27 @@ describe("generated editorial alt synchronization", () => {
     expect(record.images[0].alt).toBe("永泉传说：《永泉传说》推出“破碎之形”DLC相关配图");
   });
 
+  it("updates only exact generated copy in a mixed gallery and leaves retries unchanged", () => {
+    const record = {
+      title: { title_key: "gravhounds", title_zh_cn: "重力猎犬", title_en: "Gravhounds" },
+      headline: "《重力猎犬》公布",
+    };
+    const previous = "Gravhounds：《Gravhounds》公布相关配图";
+    const original = [
+      { kind: "editorial", alt: previous, credit: "Studio" },
+      { kind: "editorial", alt: previous + "，画面为四人小队" },
+      { kind: "cover", alt: previous },
+      { kind: "editorial", alt: generatedEditorialAlt(record) },
+    ];
+    record.images = structuredClone(original);
+
+    expect(refreshGeneratedEditorialAlts(record, localizeRegisteredTitles)).toBe(1);
+    const expected = [{ ...original[0], alt: generatedEditorialAlt(record) }, ...original.slice(1)];
+    expect(record.images).toEqual(expected);
+    expect(refreshGeneratedEditorialAlts(record, localizeRegisteredTitles)).toBe(0);
+    expect(record.images).toEqual(expected);
+  });
+
   it("does not overwrite source or manually authored descriptions", () => {
     const manualAlt = "Gravhounds四只生化改造犬在外星基地前集结";
     const record = {
