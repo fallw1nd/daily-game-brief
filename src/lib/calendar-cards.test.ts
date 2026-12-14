@@ -30,6 +30,11 @@ describe("calendar presentation cards", () => {
       { ...records[1], title: { ...records[1].title, title_zh_cn: "另一版本" } },
     ]) expect(calendarCards([records[0], changed])).toHaveLength(2);
   });
+  it("does not group missing legacy dates or regions entered as whitespace", () => {
+    for (const field of ["date", "region"]) {
+      expect(calendarCards(records.map(item => ({ ...item, [field]: " " })))).toHaveLength(2);
+    }
+  });
   it("preserves ordering and picks available cover without mutating source records", () => {
     const first = { ...records[0], cover: undefined };
     const other = { ...records[0], id: "another-game", title: { ...records[0].title, title_key: "another-game" } };

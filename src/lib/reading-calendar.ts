@@ -2,6 +2,7 @@ import type { BriefEdition, BriefManifest, UpcomingEntry } from "../types";
 import { loadArchivedEdition, loadEnglishOverlay } from "../data/briefLoader";
 import { validateEnglishOverlayForRender } from "./locale";
 import { projectEnglishEdition } from "./english-render";
+import { editionsNewestFirst } from "./edition-order";
 
 const day = 86_400_000;
 
@@ -30,21 +31,29 @@ export function calendarWindow(items: UpcomingEntry[], sourceDate: string, editi
 export interface ReadingCalendar { items: UpcomingEntry[]; sourceId: string; sourceDate: string; }
 
 export async function loadReadingCalendar(edition: BriefEdition, manifest: BriefManifest, english: boolean, signal?: AbortSignal): Promise<ReadingCalendar | undefined> {
+  signal?.throwIfAborted();
   const earliest = Date.parse(edition.date + "T00:00:00Z") - 15 * day;
-  const candidates = manifest.editions.filter((item) => item.id < edition.id && Date.parse(item.date + "T00:00:00Z") >= earliest).sort((a, b) => b.id.localeCompare(a.id));
+  const candidates = editionsNewestFirst(manifest.editions.filter((item) =>
+    item.id < edition.id && Date.parse(item.date + "T00:00:00Z") >= earliest
+  ));
   for (const candidate of candidates) {
-    let source = await loadArchivedEdition(candidate, signal);
+    const source = await loadArchivedEdition(candidate, signal);
+    signal?.throwIfAborted();
     if (!source.upcoming.length) continue;
-    if (english) {
-      const overlay = await loadEnglishOverlay(source.id, signal);
-      const validation = await validateEnglishOverlayForRender(source, overlay);
-      if (validation.status !== "available") throw new Error("Calendar translation unavailable");
-      const projected = projectEnglishEdition(source, overlay);
-      if (!projected) throw new Error("Calendar translation unavailable");
-      source = projected;
-    }
-    // Do not resurrect superseded dates from older nonempty snapshots.
-    return { items: calendarWindow(source.upcoming, source.date, edition.date), sourceId: source.id, sourceDate: source.date };
+    // The first nonempty snapshot supersedes older dates, even if its entire
+    // window has elapsed. A translation can't change dates or revive them.
+    const items = calendarWindow(source.upcoming, source.date, edition.date);
+    const snapshot = { items, sourceId: source.id, sourceDate: source.date };
+    if (!english || !items.length) return snapshot;
+
+    const overlay = await loadEnglishOverlay(source.id, signal);
+    signal?.throwIfAborted();
+    const validation = await validateEnglishOverlayForRender(source, overlay);
+    signal?.throwIfAborted();
+    if (validation.status !== "available") throw new Error("Calendar translation unavailable");
+    const projected = projectEnglishEdition(source, overlay);
+    if (!projected) throw new Error("Calendar translation unavailable");
+    return { ...snapshot, items: calendarWindow(projected.upcoming, source.date, edition.date) };
   }
   return undefined;
 }
