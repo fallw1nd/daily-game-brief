@@ -106,7 +106,8 @@ describe("editorial decoration hierarchy", () => {
     expect(styles).toMatch(/\.story-list > \.story-row:nth-child\(even\) \.media-slot--role-standard\s*\{[^}]*justify-self:\s*start/s);
     expect(styles).toMatch(/\.media-slot figcaption\s*\{[^}]*position:\s*relative[^}]*border-top:\s*1px solid var\(--border\)[^}]*background:\s*transparent/s);
     expect(styles).toMatch(/\.media-slot--role-feature figcaption\s*\{[^}]*border-left:\s*2px solid var\(--accent-hairline\)/s);
-    expect(englishApp).toContain('className="media-slot__visual"');
+    expect(englishApp).toMatch(/<EditorialImage [^>]*english[^>]*presentation="lead"/);
+    expect(englishApp).toMatch(/<StorySupport [^>]*english/);
   });
 
   it("uses accent rails for evidence labels without boxing ordinary facts", () => {

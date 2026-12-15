@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, CaretDown } from "@phosphor-icons/react";
 import { ReadingFrame } from "../components/ReadingFrame";
 import { Photo } from "../components/ReadingPhoto";
 import { readingHref, readingStatus } from "../lib/reading";
+import { fragment, primaryClick, readingRowShift } from "../lib/reader-location";
+import type { ImageAsset } from "../types";
 import { sameYear, shiftDay, weekday } from "../lib/calendar-dates";
 import { legacyOutlookHref } from "../outlook/location";
 import { weeklyHref, withArchiveFilters } from "../lib/weekly-location";
 import { readWeekly, weeklyDates, type WeeklyIssue } from "./catalog";
+import { imageReference, sourceLabel } from "./credit";
 import "./weekly.css";
 
 const md = (day: string, reference = day) => day.slice(sameYear(day, reference) ? 5 : 0).replaceAll("-", ".");
@@ -17,7 +20,48 @@ function issueLabel(day: string) {
 const origin = { pilot: "模拟试刊", ai: "AI 编辑", editorial: "AI 辅助编选", extract: "日报摘编" };
 type OfflineImages = Record<string, string>;
 
-function Citations({ issue, refs }: { issue: WeeklyIssue; refs: string[] }) {
+// A browser can discard the weekly document while the original daily report
+// is open. Remember the exact occurrence (one story can support two claims)
+// on this history entry only, without changing its URL or intercepting links.
+function leaveForOriginal(event: MouseEvent<HTMLAnchorElement>, end: string) {
+  if (!primaryClick(event)) return;
+  const link = event.currentTarget;
+  const page = link.closest("#weekly");
+  if (!page || link.origin !== window.location.origin) return;
+  const weeklyReturn = {
+    end,
+    ref: fragment(link),
+    index: [...page.querySelectorAll(".ww-origin")].indexOf(link),
+    opened: [...page.querySelectorAll("details")].flatMap((item, i) => item.open ? [i] : []),
+    top: link.getBoundingClientRect().top,
+  };
+  window.history.replaceState({ ...window.history.state, weeklyReturn }, "");
+}
+
+function restoreOriginal(end: string) {
+  const saved = window.history.state?.weeklyReturn;
+  if (!saved) return false;
+  const state = { ...window.history.state };
+  delete state.weeklyReturn;
+  window.history.replaceState(state, "");
+  if (saved.end !== end || !Number.isInteger(saved.index) || !Number.isFinite(saved.top) || !Array.isArray(saved.opened)) return false;
+  const page = document.getElementById("weekly");
+  const link = page?.querySelectorAll<HTMLAnchorElement>(".ww-origin")[saved.index];
+  if (!page || !link || fragment(link) !== saved.ref) return false;
+  page.dataset.restoring = "";
+  page.querySelectorAll("details").forEach((item, i) => { if (saved.opened.includes(i)) item.open = true; });
+  const detail = link.closest("details");
+  if (detail) detail.open = true;
+  link.focus({ preventScroll: true });
+  const rect = link.getBoundingClientRect();
+  delete page.dataset.restoring;
+  const shift = readingRowShift(link, saved.top, rect);
+  if (rect.height && Math.abs(shift) > 1) window.scrollBy({ top: shift, behavior: "instant" });
+  return true;
+}
+
+function Citations({ issue, refs, image }: { issue: WeeklyIssue; refs: string[]; image?: ImageAsset }) {
+  const filters = new URLSearchParams(window.location.search);
   return <ul className="ww-sources">{refs.map(ref => {
     const source = issue.sources[ref];
     return <li key={ref}>
@@ -26,34 +70,37 @@ function Citations({ issue, refs }: { issue: WeeklyIssue; refs: string[] }) {
         <span className={source.rumor ? "r-warning" : undefined}>{readingStatus(source.grade, false)}</span>
         {source.time !== "verified" && <span className={source.time === "date_only" ? undefined : "r-warning"}>{source.time === "date_only" ? "仅核日期" : "时间待核"}</span>}
       </div>
-      <a className="ww-origin" href={readingHref(source.editionId, ref)}>{source.headline}<ArrowRight /></a>
+      <a className="ww-origin" href={withArchiveFilters(readingHref(source.editionId, ref), filters)}
+        onClick={event => leaveForOriginal(event, issue.end)}>{source.headline}<ArrowRight /></a>
       {source.excerpt && !source.headline.includes(source.excerpt) && <div className="ww-quote">“{source.excerpt}”</div>}
       <div className="ww-external">{source.links.map((link, i) =>
-        <a href={link.url} key={i} target="_blank" rel="noreferrer">{link.label}<ArrowUpRight /></a>
+        <a href={link.url} key={i} target="_blank" rel="noreferrer">{sourceLabel(link, image)}<ArrowUpRight /></a>
       )}</div>
     </li>;
   })}</ul>;
 }
 
-function Evidence({ issue, refs, subject }: { issue: WeeklyIssue; refs: string[]; subject:string }) {
+function Evidence({ issue, refs, subject, image }: { issue: WeeklyIssue; refs: string[]; subject:string; image?: ImageAsset }) {
   if (!refs.length) return null;
+  const label = (image ? "报道与图源" : "引用报道") + " · " + refs.length;
   return <details className="ww-details">
-    <summary aria-label={"引用报道 · " + refs.length + " · " + subject}>引用报道 · {refs.length}<CaretDown /></summary>
-    <Citations issue={issue} refs={refs} />
+    <summary aria-label={label + " · " + subject}>{label}<CaretDown /></summary>
+    <Citations issue={issue} refs={refs} image={image} />
   </details>;
 }
 
 function Highlight({ issue, index, images }: { issue: WeeklyIssue; index: number; images?: OfflineImages }) {
   const h = issue.highlights[index];
   const photo = index === 0 ? issue.image : h.image;
+  const shared = imageReference(photo, h.refs, issue.sources);
   return <>
     {index === 0 ? <h1 className={h.title.startsWith("《") ? "r-hanging" : undefined}>{h.title}</h1> : <h3>{h.title}</h3>}
-    {photo && <Photo asset={photo} localSource={images?.[photo.url]} lead={index === 0} english={false} />}
+    {photo && <Photo asset={photo} localSource={images?.[photo.url]} lead={index === 0} english={false} preview={!!shared} />}
     <div className="ww-copy">
       <p>{h.body}</p>
       {h.unknown && <p className="ww-unknown">{h.unknown}</p>}
     </div>
-    <Evidence issue={issue} refs={h.refs} subject={h.title} />
+    <Evidence issue={issue} refs={h.refs} subject={h.title} image={shared ? photo : undefined} />
   </>;
 }
 
@@ -82,9 +129,9 @@ function WeeklyEdition({ issue, href, images }: { issue: WeeklyIssue; href: Href
   const older = weeklyDates[pos + 1];
   const newer = weeklyDates[pos - 1];
   const sections = [
-    { id: "highlights", label: "本周进展", size: issue.highlights.length - 1 },
-    { id: "schedule", label: "日程", size: issue.schedule.length },
-    { id: "forecasts", label: "预测", size: issue.forecasts.length },
+    { id: "highlights", label: "其他进展", size: issue.highlights.length - 1 },
+    { id: "schedule", label: "已公布日程", size: issue.schedule.length },
+    { id: "forecasts", label: "下周预测", size: issue.forecasts.length },
     { id: "reviews", label: "上期回看", size: issue.reviews.length },
   ].filter(s => s.size);
 
@@ -112,7 +159,7 @@ function WeeklyEdition({ issue, href, images }: { issue: WeeklyIssue; href: Href
 
     <div className="ww-grid">
       {issue.highlights.length > 1 && <section id="highlights" tabIndex={-1} className="ww-news" aria-label="本周其他进展">
-        <h2>本周进展</h2>
+        <h2>其他进展</h2>
         {issue.highlights.slice(1).map((h, i) => <article key={h.title}>
           <Highlight issue={issue} index={i + 1} images={images} />
         </article>)}
@@ -190,7 +237,7 @@ export default function WeeklyApp({ offlineCovers }: { offlineCovers?: Record<st
     document.title = issue ? "游戏圈周刊 · " + issueLabel(issue.end) : "游戏圈周刊";
     if (!issue) return;
     const follow = () => {
-      const anchor = document.getElementById(window.location.hash.slice(1));
+      const anchor = document.getElementById(fragment(window.location));
       if (anchor?.closest("#weekly")) {
         const detail = anchor.matches(".ww-prediction") && anchor.querySelector("details");
         if (detail) detail.open = true;
@@ -200,7 +247,9 @@ export default function WeeklyApp({ offlineCovers }: { offlineCovers?: Record<st
     };
     // The issue is mounted. A deferred first jump could reopen a disclosure
     // already closed with Escape after a same-document hash change.
-    follow();
+    if (!restoreOriginal(issue.end)) follow();
+    const resume = (event: PageTransitionEvent) => { if (event.persisted) restoreOriginal(issue.end); };
+    window.addEventListener("pageshow", resume);
     const indicator = page.current?.querySelector<HTMLElement>(".r-reading-progress");
     let progress = 0;
     const measure = () => {
@@ -218,6 +267,7 @@ export default function WeeklyApp({ offlineCovers }: { offlineCovers?: Record<st
     return () => {
       cancelAnimationFrame(progress);
       observer?.disconnect();
+      window.removeEventListener("pageshow", resume);
       window.removeEventListener("hashchange", follow);
       window.removeEventListener("scroll", schedule);
       window.removeEventListener("resize", schedule);
@@ -227,9 +277,9 @@ export default function WeeklyApp({ offlineCovers }: { offlineCovers?: Record<st
   return <ReadingFrame pageRef={page} skipHref={issue ? "#lead" : "#weekly"} skipLabel="跳到周刊正文" navigation={
     <nav aria-label="主导航">
       <a href={daily}>{english ? "英文日报" : "日报"}</a>
-      <a href={daily + "#upcoming"}>日历</a>
+      <a href={daily + "#upcoming"}>发售日历</a>
       {outlook && <a href={outlook}>风向</a>}
-      <a href={daily + "#archive"}>往期</a>
+      <a href={daily + "#archive"}>往期日报</a>
     </nav>
   }>
     <main id="weekly" className="ww r-container" tabIndex={-1} onKeyDown={event => {

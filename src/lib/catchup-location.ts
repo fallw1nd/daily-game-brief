@@ -81,10 +81,29 @@ export function catchupLanguageHref(search: string, english: boolean): string {
   return `${import.meta.env.BASE_URL}?${params}#catchup`;
 }
 
-/** A real reader destination also works for new-tab and modified link clicks. */
+/** Topic controls belong to the topic view. Back restores the original
+ * history entry, while a copied daily link carries only reader filters. */
 export function catchupExitHref(search: string, anchor: string): string {
   const params = new URLSearchParams(search);
   params.delete("catchup");
+  keys.forEach((key) => params.delete(key));
   const query = params.toString();
   return `${import.meta.env.BASE_URL}${query ? `?${query}` : ""}#${encodeURIComponent(anchor)}`;
+}
+
+export function catchupEntryHref(search: string, related?: URL): string {
+  const params = new URLSearchParams(search);
+  params.set("catchup", "1");
+  if (related) {
+    // Outlook cites the original Chinese report even in the English reader.
+    // Its related coverage must come from that same language's index.
+    if (related.searchParams.get("lang") === "en") params.set("lang", "en");
+    else params.delete("lang");
+    keys.forEach((key) => params.delete(key));
+    for (const key of keys) {
+      const value = related.searchParams.get(key);
+      if (value) params.set(key, value);
+    }
+  }
+  return `${import.meta.env.BASE_URL}?${params}#catchup`;
 }

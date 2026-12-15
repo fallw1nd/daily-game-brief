@@ -54,15 +54,18 @@ it.each(groups.flatMap(group => group.aliases.flatMap(alias => [false, true].map
   window.history.replaceState(null, "", url);
   const index: BriefSearchIndex = { schemaVersion: 1, updatedAt: "2026-11-07", entries };
   root = createRoot(document.getElementById("root")!);
-  await act(async () => root!.render(<Catchup index={index} english={english} error={false} onRetry={() => {}} onClose={() => {}} />));
+  await act(async () => root!.render(<Catchup index={index} english={english} error={false} onRetry={() => {}} />));
   await act(async () => {
     await vi.dynamicImportSettled();
   });
-  expect(document.querySelector("select")?.value).toBe(group.canonical);
-  expect([...document.querySelectorAll("option")].filter(option => group.aliases.includes(option.value))).toHaveLength(1);
+  const search = document.querySelector<HTMLInputElement>("#cu-topic-search")!;
+  expect(search.dataset.topic).toBe(group.canonical);
+  await act(async () => search.focus());
+  const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+  expect(options.filter(option => group.aliases.includes(option.dataset.topic!))).toHaveLength(1);
   expect(document.querySelector(".cu-results-heading h2")?.textContent).toBe(english ? group.titleEn : group.titleZhCn);
   expect(document.querySelectorAll(".cu-story")).toHaveLength(group.ids.length);
-  const links = [...document.querySelectorAll<HTMLAnchorElement>(".cu-story-links a")];
+  const links = [...document.querySelectorAll<HTMLAnchorElement>(".cu-story h3 a")];
   expect(links.map(link => new URL(link.href).hash.slice(1))).toEqual(group.ids);
   links.forEach(link => {
     const target = new URL(link.href);
@@ -105,23 +108,28 @@ it.each(groups.flatMap(group => [false, true].map(english => ({ group, english }
   expect(filterCatchup(originals, { start: "2026-10-23", end: "2026-10-23", topic: "from the anime to the game free" }).map(story => story.entryId)).toEqual(["2026-10-23-daily-news-0"]);
 });
 
-it.each([false, true])("links all eight original articles to their own reviewed topic without changing archives (English=%s)", english => {
+it("covers the eight original articles across the reviewed editions", () => {
+  const matches = snapshots.flatMap(edition => edition.entries.filter(story => reviewedKeys.includes(story.title.title_key)));
+  expect(matches).toHaveLength(8);
+  expect(matches.map(story => story.id).sort()).toEqual(groups.flatMap(group => group.ids).sort());
+});
+
+const cases = snapshots.flatMap(edition => [false, true].map(english => ({ id: edition.id, edition, english })));
+it.each(cases)("links $id to its reviewed topics without changing the archive (English=$english)", ({ edition, english }) => {
   window.history.replaceState(null, "", "/daily-game-brief/?view=reading");
-  const before = structuredClone(snapshots);
-  let checked = 0;
-  for (const edition of snapshots) {
-    document.body.innerHTML = renderToStaticMarkup(<ReadingApp initialEdition={edition} initialManifest={manifest as BriefManifest} english={english} />);
-    for (const story of edition.entries) {
-      const group = groups.find(item => item.aliases.includes(story.title.title_key));
-      if (!group) continue;
-      const link = document.querySelector<HTMLAnchorElement>(`article[id="${story.id}"] .r-topic-link`)!;
-      const href = new URL(link.href);
-      expect(href.searchParams.get("cuTopic")).toBe(group.canonical);
-      expect(href.searchParams.get("edition")).toBe(edition.id);
-      expect(href.searchParams.get("lang")).toBe(english ? "en" : null);
-      checked += 1;
-    }
+  const before = structuredClone(edition);
+  document.body.innerHTML = renderToStaticMarkup(
+    <ReadingApp initialEdition={edition} initialManifest={manifest as BriefManifest} english={english} />
+  );
+  for (const story of edition.entries) {
+    const group = groups.find(item => item.aliases.includes(story.title.title_key));
+    if (!group) continue;
+    const link = document.getElementById(story.id)!.querySelector<HTMLAnchorElement>(".r-topic-link")!;
+    const href = new URL(link.href);
+    expect(group.ids).toContain(story.id);
+    expect(href.searchParams.get("cuTopic")).toBe(group.canonical);
+    expect(href.searchParams.get("edition")).toBe(edition.id);
+    expect(href.searchParams.get("lang")).toBe(english ? "en" : null);
   }
-  expect(checked).toBe(8);
-  expect(snapshots).toEqual(before);
+  expect(edition).toEqual(before);
 });

@@ -4,3 +4,8 @@ declare module "virtual:reader-thumbnails" {
   const thumbnails: Readonly<Record<string, string | undefined>>;
   export default thumbnails;
 }
+
+declare module "virtual:reader-related" {
+  export const chineseTopics: ReadonlySet<string>;
+  export const englishTopics: ReadonlySet<string>;
+}

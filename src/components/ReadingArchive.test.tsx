@@ -1,4 +1,4 @@
-import { act, useRef, useState } from "react";
+import { act, useRef, useState, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReadingArchive } from "./ReadingArchive";
@@ -20,16 +20,17 @@ const index: BriefSearchIndex = {
 
 let root: Root;
 const retry = vi.fn();
-function Reader({ error, data }: { error: boolean; data: BriefSearchIndex }) {
+type Overrides = Partial<ComponentProps<typeof ReadingArchive>>;
+function Reader({ error, data, options }: { error: boolean; data: BriefSearchIndex; options?: Overrides }) {
   const [search, setSearch] = useState(window.location.search);
   const ref = useRef<HTMLElement>(null);
   return <ReadingArchive ref={ref} english={false} editionId={august.id} editions={editions}
     manifestState="ready" searchIndex={error ? undefined : data} searchError={error}
-    requestSearch={vi.fn()} retrySearch={retry} search={search} onLocationChange={setSearch} />;
+    requestSearch={vi.fn()} retrySearch={retry} search={search} onLocationChange={setSearch} {...options} />;
 }
-async function render(search: string, error = false, data = index) {
+async function render(search: string, error = false, data = index, options?: Overrides) {
   window.history.replaceState({ other: true }, "", `/daily-game-brief/${search}#archive`);
-  await act(async () => root.render(<Reader error={error} data={data} />));
+  await act(async () => root.render(<Reader error={error} data={data} options={options} />));
 }
 const rows = () => document.querySelectorAll<HTMLAnchorElement>(".r-archive-list > a");
 const results = () => document.querySelectorAll<HTMLAnchorElement>(".r-search-result");
@@ -56,7 +57,10 @@ describe("edition and story lookup", () => {
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
     expect(rows()).toHaveLength(6);
-    expect(Array.from(rows()).every(row => row.href.includes("edition=2026-08-"))).toBe(true);
+    expect(Array.from(rows()).every(row => row.querySelector("time")!.dateTime.startsWith("2026-08-"))).toBe(true);
+    expect(rows()[0].getAttribute("href")).toBe("#content");
+    expect(rows()[0].textContent).toContain("NO.021");
+    expect(rows()[1].href).toContain("edition=2026-08-30-pm");
     expect(rows()[0].getAttribute("aria-current")).toBe("page");
     await act(async () => button("浏览更多期次").click());
     expect(rows()).toHaveLength(18);
@@ -107,16 +111,91 @@ describe("edition and story lookup", () => {
     expect(window.history.state.readingSearch.keyboard).toBe(false);
   });
 
-  it("treats punctuation literally and offers recovery from an empty month without broadening the filter", async () => {
-    await render("?q=%5B.*%5D%2B&month=2099-02");
+  it("does not offer a second empty search when a literal query misses every month", async () => {
+    await render("?q=%5B.*%5D%2B&month=2026-08");
     expect(results()).toHaveLength(0);
     expect(document.querySelector('[role="status"]')?.textContent).toContain("没有匹配");
-    await act(async () => button("清空关键词，浏览往期").click());
-    expect(rows()).toHaveLength(0);
-    expect(document.body.textContent).toContain("此月暂无可读简报");
-    await act(async () => button("查看全部月份").click());
+    const buttons = document.querySelectorAll("button");
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].getAttribute("aria-label")).toBe("清除搜索");
+    await act(async () => buttons[0].click());
     expect(rows()).toHaveLength(6);
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?month=2026-08");
+  });
+
+  it("can leave an unavailable month and an impossible query in a single explicit action", async () => {
+    await render("?q=%5B.*%5D%2B&month=2099-02&cuDays=30");
+    expect(document.body.textContent).toContain("此月暂无可读简报");
+    expect(document.querySelector("select")?.value).toBe("2099-02");
+    await act(async () => button("浏览全部往期").click());
+    expect(rows()).toHaveLength(6);
+    expect(document.activeElement).toBe(rows()[0]);
+    expect(window.location.search).toBe("?cuDays=30");
+  });
+
+  it("links only to known matches outside the selected month and keeps the query", async () => {
+    const outside = { ...index, entries: [{ ...index.entries[0], headline: "A Steam update" }] };
+    await render("?month=2026-08&q=Steam&editions=18&results=24", false, outside, { english: true });
+    expect(results()).toHaveLength(0);
+    await act(async () => button("See 1 story across all months").click());
+    expect(results()).toHaveLength(1);
+    expect(document.activeElement).toBe(results()[0]);
+    expect(results()[0].href).toContain("lang=en#");
+    expect(window.location.search).toBe("?q=Steam&results=12");
+  });
+
+  it("keeps restored dates literal and preserves AM/PM even when full text is unavailable", async () => {
+    await render("?q=2026-08-29", true);
+    expect(document.querySelector('[role="status"]')?.textContent).toBe("2 期");
+    expect(rows()[0].href).toContain("edition=2026-08-29-pm");
+    expect(rows()[1].href).toContain("edition=2026-08-29-am");
+    expect(document.body.textContent).not.toContain("搜索暂时不可用");
+    const input = document.querySelector("input")!;
+    input.focus();
+    await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(document.activeElement).toBe(rows()[0]);
+  });
+
+  it("finds the displayed issue number without discarding an explicit month", async () => {
+    await render("?q=NO.018&month=2026-09");
+    expect(rows()).toHaveLength(0);
+    await act(async () => button("查看全部月份的 1 期").click());
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].href).toContain("edition=2026-08-29-pm");
+    expect(document.querySelector("input")?.value).toBe("NO.018");
+  });
+
+  it("does not write a cross-page bookmark for an in-place story or intercept modified links", async () => {
+    const onRead = vi.fn<NonNullable<Overrides["onRead"]>>(event => event.preventDefault());
+    await render("?q=Steam", false, index, { onRead });
+    const row = results()[0];
+    expect(row.getAttribute("aria-haspopup")).toBe("dialog");
+    document.addEventListener("click", event => event.preventDefault(), { once: true });
+    row.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true }));
+    expect(onRead).not.toHaveBeenCalled();
+    await act(async () => row.click());
+    expect(onRead).toHaveBeenCalledOnce();
+    expect(window.history.state).toEqual({ other: true });
+  });
+
+  it("keeps month selection usable through a catalogue outage without a duplicate warning", async () => {
+    await render("?q=Steam", false, index, { editions: [], manifestState: "error", retryManifest: vi.fn() });
+    expect(document.querySelector("select")?.options).toHaveLength(3);
+    expect(document.body.textContent).not.toContain("归档目录暂时无法读取");
+    expect(results().length).toBeGreaterThan(0);
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="清除搜索"]')!.click());
+    expect(button("重试归档目录")).toBeDefined();
+  });
+
+  it.each([true, false])("uses a single Enter while the index is pending, only with input focus (%s)", async keepFocus => {
+    await render("?q=Steam", false, index, { searchIndex: undefined });
+    const field = document.querySelector("input")!;
+    field.focus();
+    await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    const other = document.querySelector("select")!;
+    if (!keepFocus) other.focus();
+    await act(async () => root.render(<Reader error={false} data={index} />));
+    expect(document.activeElement).toBe(keepFocus ? results()[0] : other);
   });
 
   it("clears a query on Escape without cancelling composition or changing the selected month", async () => {
@@ -208,10 +287,102 @@ it("maps a ligature even when folding and space removal cancel out in the overal
 
 it("distinguishes an empty search index from an unsuccessful keyword or month", async () => {
   await render("?q=Steam&month=2026-08", false, { ...index, entries: [] });
-  expect(document.querySelector(".r-result-count")?.textContent).toBe("索引中暂无可用记录。");
+  expect(document.querySelector(".r-result-count")?.textContent).toBe("暂无可搜索的新闻。");
   expect(document.body.textContent).not.toContain("没有匹配");
   expect(document.body.textContent).not.toContain("查看全部月份");
-  await act(async () => button("清空关键词，浏览往期").click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="清除搜索"]')!.click());
   expect(rows()).toHaveLength(6);
   expect(window.location.search).toBe("?month=2026-08");
+});
+
+it("restores an unavailable archive at its retry control, then the original row without stealing subsequent scroll", async () => {
+  const search = "?month=2026-08&editions=18";
+  const href = new URL("/daily-game-brief/?view=reading&edition=2026-08-26-pm", location.href).href;
+  const saved = { search, href, top: 220, keyboard: true };
+  history.replaceState({ readingSearch: saved, other: true }, "", "/daily-game-brief/" + search + "#archive");
+  const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
+  const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  let resize: (() => void) | undefined;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { resize = callback; }
+    observe() {}
+    disconnect() { resize = undefined; }
+  });
+  const unavailable: Overrides = { manifestState: "error", retryManifest: retry, editions: [] };
+  try {
+    await act(async () => root.render(
+      <Reader error={false} data={index} options={unavailable} />
+    ));
+    const archive = document.getElementById("archive")!;
+    archive.scrollIntoView = vi.fn();
+    frame.mock.calls.at(-1)![0](0);
+    expect(archive.scrollIntoView).toHaveBeenCalled();
+    expect(document.activeElement).toBe(button("重试归档目录"));
+    expect(history.state.readingSearch).toEqual(saved);
+    await act(async () => button("重试归档目录").click());
+    await act(async () => root.render(<Reader error={false} data={index} />));
+    const row = rows()[9];
+    expect(row.href).toBe(href);
+    row.getBoundingClientRect = () => new DOMRect(0, 250, 300, 50);
+    frame.mock.calls.at(-1)![0](0);
+    expect(document.activeElement).toBe(row);
+    expect(scroll).toHaveBeenCalledWith({ top: 30, behavior: "instant" });
+    expect(history.state).toEqual({ readingSearch: null, other: true });
+    row.getBoundingClientRect = () => new DOMRect(0, 350, 300, 50);
+    resize?.();
+    expect(scroll).toHaveBeenLastCalledWith({ top: 130, behavior: "instant" });
+    window.dispatchEvent(new Event("wheel"));
+    expect(resize).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("lands a missing search bookmark on the input, preserving filters and unrelated state", async () => {
+  const search = "?month=2026-08&q=unfindable&results=24";
+  const saved = { search, href: "https://localhost/no-longer-present", top: 275, keyboard: true };
+  history.replaceState({ readingSearch: saved, other: 8 }, "", "/daily-game-brief/" + search + "#archive");
+  const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
+  await act(async () => root.render(<Reader error={false} data={index} />));
+  const archive = document.getElementById("archive")!;
+  archive.scrollIntoView = vi.fn();
+  frame.mock.calls.at(-1)![0](0);
+  expect(archive.scrollIntoView).toHaveBeenCalled();
+  expect(document.activeElement).toBe(document.querySelector("input"));
+  expect(location.search).toBe(search);
+  expect(history.state).toEqual({ readingSearch: null, other: 8 });
+});
+
+it("discards legacy document coordinates and aligns only the requested archive", async () => {
+  history.replaceState({ readingSearch: { query: "Steam", y: 9999 }, other: 8 }, "", "/daily-game-brief/?q=Steam#archive");
+  const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
+  await act(async () => root.render(<Reader error={false} data={index} />));
+  const archive = document.getElementById("archive")!;
+  archive.scrollIntoView = vi.fn();
+  frame.mock.calls.at(-1)![0](0);
+  expect(archive.scrollIntoView).toHaveBeenCalled();
+  expect(history.state).toEqual({ readingSearch: null, other: 8 });
+  expect(document.activeElement).toBe(document.body);
+});
+
+it("keeps a focused query stationary during a late layout shift and yields to a scroll gesture", async () => {
+  await render("?month=2026-08");
+  const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(15);
+  const cancel = vi.spyOn(window, "cancelAnimationFrame");
+  const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  const field = document.querySelector("input")!;
+  field.getBoundingClientRect = () => new DOMRect(0, 196, 300, 44);
+  field.focus();
+  const type = async (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+    field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  });
+  await type("Steam");
+  field.getBoundingClientRect = () => new DOMRect(0, 513, 300, 44);
+  frame.mock.calls.at(-1)![0](0);
+  expect(scroll).toHaveBeenCalledWith({ top: 317, behavior: "instant" });
+  await type("Steamz");
+  cancel.mockClear();
+  window.dispatchEvent(new Event("wheel"));
+  expect(cancel).toHaveBeenCalledWith(15);
 });

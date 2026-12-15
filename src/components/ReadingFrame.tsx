@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
-import { ArrowUpRight, Check, IconContext, List, MagnifyingGlass, Moon, SlidersHorizontal, Sun } from "@phosphor-icons/react";
+import { CaretDown, CaretRight, Check, IconContext, List, MagnifyingGlass, Moon, Palette, Sun } from "@phosphor-icons/react";
 import { readingHref } from "../lib/reading";
 import {
   accents,
@@ -36,8 +36,21 @@ interface ReadingFrameProps {
   pageRef?: Ref<HTMLDivElement>;
   switchHref?: string;
   edition?: BriefEdition;
-  onTopics?: () => void;
+  topics?: { href: string; open: () => void };
+  onDirectory?: () => void;
   onSearch?: () => void;
+}
+
+// Links in the drawer and the wide header deliberately have the same
+// destination. Keep keyboard focus on that action when the drawer disappears.
+function desktopControl(header: HTMLElement, source: Element | null) {
+  if (source instanceof HTMLAnchorElement) {
+    const same = Array.from(header.querySelectorAll("a")).find((link) => link.href === source.href);
+    if (same) return same;
+  }
+  if (source?.closest(".r-palette")) return header.querySelector<HTMLElement>(".r-settings summary");
+  if (source?.matches(".r-menu-theme")) return header.querySelector<HTMLElement>(".r-theme");
+  return header.querySelector<HTMLElement>(".r-contents") ?? header.querySelector<HTMLElement>(".r-theme");
 }
 
 export function ReadingFrame({
@@ -49,7 +62,8 @@ export function ReadingFrame({
   skipLabel,
   switchHref,
   edition,
-  onTopics,
+  topics,
+  onDirectory,
   onSearch,
 }: ReadingFrameProps) {
   const t = (zh: string, en: string) => (english ? en : zh);
@@ -57,8 +71,10 @@ export function ReadingFrame({
   const chosen = useRef(false);
   const [accent, setAccent] = useState<Accent>(storedAccent);
   const [menu, setMenu] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
   const settingsRef = useRef<HTMLDetailsElement>(null);
   const bar = useRef<HTMLElement>(null);
+  const headerFocus = useRef<HTMLElement | null>(null);
   const returnTo = useRef<(() => void) | null>(null);
   const date = edition?.date;
   const weekday = useMemo(() => {
@@ -114,20 +130,32 @@ export function ReadingFrame({
       el.toggleAttribute("data-unpinned", !pinned);
       el.parentElement?.style.setProperty("--r-anchor-offset", pinned ? height + 14 + "px" : "12px");
       const settings = settingsRef.current;
-      if (settings?.open && settings.offsetWidth === 0) {
-        settings.open = false;
-        el.querySelector<HTMLButtonElement>(".r-menu-open")?.focus({ preventScroll: true });
+      // The controls can change at either the viewport or the text-size
+      // breakpoint. Consult the rendered trigger, not a second set of widths.
+      const trigger = menuButton.current;
+      if (!trigger) return;
+      const compact = getComputedStyle(trigger).display !== "none";
+      const active = document.activeElement;
+      const displaced = headerFocus.current;
+      if (!compact && menu && !returnTo.current) {
+        const target = desktopControl(el, active);
+        returnTo.current = () => target?.focus({ preventScroll: true });
+        setMenu(false);
+      } else if (!menu && displaced && el.contains(displaced) && !displaced.getClientRects().length) {
+        (compact ? trigger : desktopControl(el, displaced))?.focus({ preventScroll: true });
       }
+      if (compact && settings?.open) settings.open = false;
     }
     adjust();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(adjust);
     observer?.observe(el);
+    if (menuButton.current) observer?.observe(menuButton.current);
     window.addEventListener("resize", adjust);
     return () => {
       observer?.disconnect();
       window.removeEventListener("resize", adjust);
     };
-  }, [edition?.id]);
+  }, [edition?.id, menu]);
 
   useEffect(() => {
     const close = (event: Event) => {
@@ -194,6 +222,38 @@ export function ReadingFrame({
   const count =
     edition &&
     t(edition.entries.length + " 条新闻", edition.entries.length === 1 ? "1 story" : edition.entries.length + " stories");
+  function shortcut(href: string, open: () => void, content: ReactNode, inMenu: boolean, directory = false) {
+    return (
+      <a
+        href={href}
+        className={directory ? "r-contents" : undefined}
+        aria-haspopup={directory ? "dialog" : undefined}
+        onClick={(event) => {
+          if (!primaryClick(event)) return;
+          event.preventDefault();
+          if (inMenu) fromMenu(open);
+          else open();
+        }}
+      >
+        {content}
+        {directory && !inMenu ? <CaretDown /> : <CaretRight />}
+      </a>
+    );
+  }
+  const directory = (inMenu: boolean) =>
+    onDirectory &&
+    count &&
+    shortcut(
+      "#edition-directory",
+      onDirectory,
+      <>
+        {inMenu ? t("本期目录", "Contents") : t("目录", "Contents")}
+        <small>{count}</small>
+      </>,
+      inMenu,
+      true
+    );
+  const topicLink = (inMenu: boolean) => topics && shortcut(topics.href, topics.open, t("主题追踪", "Topics"), inMenu);
   const lang = switchHref && (
     <a href={switchHref} lang={english ? "zh-CN" : "en"} aria-label={t("EN · Switch to English", "切换到中文")}>
       {english ? "中文" : "EN"}
@@ -205,10 +265,21 @@ export function ReadingFrame({
         <a className="r-skip" href={skipHref}>
           {skipLabel}
         </a>
-        <header className="r-header" ref={bar}>
+        <header
+          className="r-header"
+          ref={bar}
+          onFocusCapture={(event) => {
+            headerFocus.current = event.target;
+          }}
+          onBlurCapture={(event) => {
+            // Some browsers blur a hidden control before notifying ResizeObserver.
+            if (event.relatedTarget || event.target.getClientRects().length) headerFocus.current = null;
+          }}
+        >
           <div className="r-header-inner r-container">
             <div className="r-header-start">
               <button
+                ref={menuButton}
                 className="r-icon r-menu-open"
                 aria-haspopup="dialog"
                 aria-expanded={menu}
@@ -239,12 +310,8 @@ export function ReadingFrame({
                     event.currentTarget.open = false;
                 }}
               >
-                <summary
-                  className="r-icon"
-                  aria-label={t("阅读设置", "Reading settings")}
-                  title={t("阅读设置", "Reading settings")}
-                >
-                  <SlidersHorizontal />
+                <summary className="r-icon" aria-label={t("强调色", "Accent color")} title={t("强调色", "Accent color")}>
+                  <Palette />
                 </summary>
                 {settings("reading-accent")}
               </details>
@@ -272,18 +339,11 @@ export function ReadingFrame({
                 <div className="r-edition-line">
                   <strong>{issue}</strong>
                   <time dateTime={date}>{published}</time>
-                  <span>{count}</span>
+                  {directory(false)}
                 </div>
               )}
               {navigation}
-              {onTopics && (
-                <div className="cu-entry" hidden={skipHref === "#catchup"}>
-                  <button onClick={onTopics}>
-                    {t("主题追踪", "Topics")}
-                    <ArrowUpRight />
-                  </button>
-                </div>
-              )}
+              {topics && <div className="cu-entry">{topicLink(false)}</div>}
             </div>
           )}
           <span className="r-reading-progress" aria-hidden="true" />
@@ -292,49 +352,17 @@ export function ReadingFrame({
           <Sheet
             menu
             label={t("菜单", "Menu")}
-            title={<span className="r-brand">{brand}</span>}
+            title={<span>{t("菜单", "Menu")}</span>}
             english={english}
             onDismiss={() => setMenu(false)}
           >
             <div className="r-menu-body">
-              {edition && (
-                <div className="r-menu-date">
-                  <strong>{issue}</strong>
-                  <time dateTime={date}>
-                    {published}　{weekday}
-                  </time>
-                </div>
-              )}
-              {onTopics && skipHref !== "#catchup" && (
-                <button onClick={() => fromMenu(onTopics)}>
-                  {t("主题追踪", "Topics")}
-                  <ArrowUpRight />
-                </button>
-              )}
-              {edition && onTopics && skipHref !== "#catchup" && (
-                <a
-                  href="#edition-directory"
-                  onClick={(event) => {
-                    if (!primaryClick(event)) return;
-                    event.preventDefault();
-                    fromMenu(() => {
-                      const directory = document.querySelector<HTMLDetailsElement>("#edition-directory");
-                      if (!directory) return;
-                      directory.open = true;
-                      directory.querySelector("summary")?.focus({ preventScroll: true });
-                      directory.scrollIntoView({ block: "start" });
-                    });
-                  }}
-                >
-                  {t("本期目录", "Contents")}
-                  <small>{count}</small>
-                  <List />
-                </a>
-              )}
+              {directory(true)}
+              {topicLink(true)}
               {switchHref && (
                 <a href={switchHref} lang={english ? "zh-CN" : "en"}>
                   {english ? "简体中文" : "English"}
-                  <ArrowUpRight />
+                  <CaretRight />
                 </a>
               )}
               <button onClick={changeTheme} className="r-menu-theme">

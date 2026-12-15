@@ -18,3 +18,13 @@ export function primaryClick(
 ) {
   return !event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 }
+
+// Preserve a reading row's position when possible. After a rotation, zoom
+// or font change its saved offset can be under the masthead or off screen.
+export function readingRowShift(row: HTMLElement, savedTop: number, rect = row.getBoundingClientRect()) {
+  const inset = parseFloat(getComputedStyle(row).scrollMarginTop) || 0;
+  const last = window.innerHeight - rect.height;
+  const outside = rect.height > 0 && (savedTop >= window.innerHeight || savedTop + rect.height <= inset);
+  const wanted = outside ? (inset + last) / 2 : Math.min(savedTop, last);
+  return rect.top - Math.max(inset, wanted);
+}

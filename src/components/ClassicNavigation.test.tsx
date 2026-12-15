@@ -9,6 +9,7 @@ import prior from "../../public/data/archive/2026/09/2026-09-06-daily.json";
 import earlier from "../../public/data/archive/2026/09/2026-09-05-daily.json";
 import translation from "../../public/data/locales/en/archive/2026/09/2026-09-06-daily.json";
 import { classicLanguageHref } from "./ClassicNavigation";
+import { EditorialImage, StorySupport } from "./ClassicMedia";
 
 const page = () => document.querySelector<HTMLElement>(".site-shell")!;
 const get = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!;
@@ -62,6 +63,50 @@ afterEach(async () => {
   localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe("classic source and photo credits", () => {
+  it("retries the image when revisiting a story after a failed request", async () => {
+    const photo = { alt: "Game", kind: "editorial" as const, sourceUrl: "https://example.org/photo", credit: "Studio" };
+    const show = (url: string) => mount(<EditorialImage asset={{ ...photo, url }} title="Game" kind="editorial" />);
+    await show("first.jpg");
+    await act(async () => {
+      get("img").dispatchEvent(new Event("error"));
+    });
+    expect(get("img").getAttribute("src")).toContain("media/fallback/editorial.svg");
+    await show("second.jpg");
+    expect(get("img").getAttribute("src")).toContain("second.jpg");
+    await show("first.jpg");
+    expect(get("img").getAttribute("src")).toContain("first.jpg");
+    expect(get("figcaption").textContent).toContain(photo.credit);
+  });
+
+  it.each([false, true])("uses one exact source link per row and retains image credits (English=%s)", async (english) => {
+    const source = { label: "Example News", url: "https://example.org/report", kind: "secondary" as const };
+    const image = {
+      url: "photo.jpg",
+      kind: "editorial" as const,
+      credit: "Studio photo",
+      alt: "Photo",
+      sourceUrl: source.url,
+    };
+    const entry = { ...edition.entries[0], sources: [source] };
+    const render = (sourceUrl: string) =>
+      mount(<StorySupport entry={{ ...entry, images: [{ ...image, sourceUrl }] }} index={0} title="Game" english={english} />);
+    await render(source.url);
+    expect(get(".media-slot--role-feature .media-slot__visual img").getAttribute("alt")).toBe(image.alt);
+    expect(host.querySelectorAll("a")).toHaveLength(1);
+    expect(get(".source-list a").textContent).toContain(
+      english ? "Example News · Image · Studio photo" : "Example News · 图源 · Studio photo"
+    );
+    expect(get(".source-list a").getAttribute("href")).toBe(source.url);
+    const distinct = source.url + "?photo";
+    await render(distinct);
+    expect(host.querySelectorAll("a")).toHaveLength(2);
+    expect(get("figcaption a").getAttribute("href")).toBe(distinct);
+    expect(get("figcaption").textContent).toContain(image.credit);
+    expect(get(".source-list a").textContent).not.toContain(image.credit);
+  });
 });
 
 describe("classic reader shell", () => {
@@ -183,6 +228,53 @@ describe("classic reader shell", () => {
     expect(get("#primary-navigation").classList.contains("is-open")).toBe(false);
   });
 
+  it("keeps keyboard focus visible when the navigation collapses or expands", async () => {
+    const disconnect = vi.fn();
+    let resize!: () => void;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private callback: () => void) {}
+        observe(element: Element) {
+          if (element.matches(".menu-button")) resize = this.callback;
+        }
+        disconnect = disconnect;
+      }
+    );
+    await mount(<App initialEdition={edition} />);
+    const toggle = get(".menu-button");
+    const links = get("#primary-navigation");
+    const first = get("#primary-navigation a");
+    let compact = false;
+    Object.defineProperty(get(".topbar"), "offsetHeight", { get: () => (compact ? 98 : 65) });
+    Object.defineProperty(toggle, "offsetWidth", { get: () => (compact ? 44 : 0) });
+    Object.defineProperty(links, "offsetWidth", { get: () => (compact && !links.classList.contains("is-open") ? 0 : 300) });
+    const layout = (narrow: boolean) =>
+      act(async () => {
+        compact = narrow;
+        resize();
+      });
+
+    first.focus();
+    await layout(true);
+    expect(page().style.getPropertyValue("--classic-header-height")).toBe("98px");
+    expect(document.activeElement).toBe(toggle);
+    await click(".menu-button");
+    await layout(false);
+    expect(page().style.getPropertyValue("--classic-header-height")).toBe("65px");
+    expect(document.activeElement).toBe(first);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await layout(true);
+    expect(links.classList.contains("is-open")).toBe(false);
+    await click(".accent-toggle");
+    get(".accent-option--orange").focus();
+    await layout(false);
+    expect(document.activeElement).toBe(get(".accent-option--orange"));
+    expect(get("#accent-options").hidden).toBe(false);
+    await mount(null);
+    expect(disconnect).toHaveBeenCalled();
+  });
+
   it("loads a pinned article without waiting for a catalogue or fetching a search index", async () => {
     history.replaceState(null, "", "?view=classic&edition=" + published.id);
     const load = fetcher.getMockImplementation()!;
@@ -194,8 +286,31 @@ describe("classic reader shell", () => {
     expect(calls("latest.json")).toBe(0);
     expect(calls(published.id + ".json")).toBe(1);
     expect(calls("search-index.json")).toBe(0);
-    await act(async () => get("input[type=search]").focus());
+    const field = get("input[type=search]");
+    await act(async () => field.focus());
+    expect(calls("search-index.json")).toBe(0);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "steam");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
     expect(calls("search-index.json")).toBe(1);
+  });
+
+  it("waits for committed text before starting classic search", async () => {
+    await mount(<App />);
+    const field = document.querySelector<HTMLInputElement>("input[type=search]")!;
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      set.call(field, "you");
+      field.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
+    });
+    expect(calls("search-index.json")).toBe(0);
+    await act(async () => {
+      set.call(field, "游戏");
+      field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "游戏" }));
+    });
+    expect(calls("search-index.json")).toBe(1);
+    expect(field.value).toBe("游戏");
   });
 
   it("labels the offline example at home, with no false empty catalogue", async () => {

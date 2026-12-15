@@ -1,26 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { archiveIndexIntent } from "./archive-lookup";
 import { loadBriefManifest, loadSearchIndex } from "../data/briefLoader";
 import { loadEnglishSearchIndex } from "../data/englishLoader";
 import type { BriefManifest, BriefSearchIndex } from "../types";
 
 interface Options {
   english: boolean;
-  editionId?: string;
   injected?: boolean;
   initialManifest?: BriefManifest | null;
   initialSearchIndex?: BriefSearchIndex | null;
   searchOnOpen?: boolean;
+  archiveQuery?: string | null;
 }
 
 // The catalogue and the much larger search index are optional. A failure or
 // retry of one must leave the edition, the other index and the viewport intact.
 export function useArchiveData({
   english,
-  editionId,
   injected,
   initialManifest,
   initialSearchIndex,
   searchOnOpen = false,
+  archiveQuery,
 }: Options) {
   const archiveRef = useRef<HTMLElement>(null);
   const [manifest, setManifest] = useState(initialManifest ?? undefined);
@@ -28,10 +29,19 @@ export function useArchiveData({
     initialManifest ? "ready" : injected ? "error" : "loading"
   );
   const [manifestRetry, setManifestRetry] = useState(0);
-  const [searchRetry, setSearchRetry] = useState(0);
-  const [searchRequested, setSearchRequested] = useState(searchOnOpen);
-  const [result, setResult] = useState<{ english: boolean; index?: BriefSearchIndex }>();
-  const requestSearch = useCallback(() => setSearchRequested(true), []);
+  const language = english ? "en" : "zh";
+  const [requested, setRequested] = useState<"en" | "zh">();
+  const requestSearch = useCallback(() => setRequested(language), [language]);
+  // Classic search manages its own field. In the daily reader an empty or
+  // complete edition query takes precedence over an earlier Enter or retry.
+  const query = archiveQuery === undefined ? "manual" : archiveIndexIntent(archiveQuery);
+  const intent = searchOnOpen || (requested === language && query !== "skip") ? "load" : query;
+  // Ordinary typing must never restart a pending download on each keystroke.
+  const prefix = intent === "pause" ? archiveQuery : undefined;
+  // A Chinese source in the English Outlook can open Chinese coverage.
+  // Keep the reader's original search intact throughout this round trip.
+  const [indexes, setIndexes] = useState<Partial<Record<"zh" | "en", BriefSearchIndex | null>>>({});
+  const result = initialSearchIndex ?? indexes[language];
 
   useEffect(() => {
     if (injected || initialManifest) return;
@@ -51,39 +61,23 @@ export function useArchiveData({
   }, [injected, initialManifest, manifestRetry]);
 
   useEffect(() => {
-    const target = archiveRef.current;
-    if (!target || !editionId || searchRequested || initialSearchIndex) return;
-    if (typeof IntersectionObserver === "undefined") {
-      requestSearch();
+    if (result !== undefined || intent === "manual") return;
+    if (intent === "skip") {
+      setRequested(undefined);
       return;
     }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          requestSearch();
-          observer.disconnect();
-        }
-      },
-      { rootMargin: "200px" }
-    );
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [editionId, initialSearchIndex, requestSearch, searchRequested]);
-
-  useEffect(() => {
-    if (initialSearchIndex || !searchRequested) return;
+    if (prefix) {
+      const timer = window.setTimeout(requestSearch, 400);
+      return () => window.clearTimeout(timer);
+    }
     const controller = new AbortController();
-    setResult(undefined);
-    const load = english ? loadEnglishSearchIndex : loadSearchIndex;
-    void load(controller.signal)
-      .then((index) => {
-        if (!controller.signal.aborted) setResult({ english, index });
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setResult({ english });
-      });
+    const load = language === "en" ? loadEnglishSearchIndex : loadSearchIndex;
+    const finish = (value: BriefSearchIndex | null) => {
+      if (!controller.signal.aborted) setIndexes((prev) => ({ ...prev, [language]: value }));
+    };
+    void load(controller.signal).then(finish, () => finish(null));
     return () => controller.abort();
-  }, [english, initialSearchIndex, searchRetry, searchRequested]);
+  }, [language, result, intent, prefix, requestSearch]);
 
   return {
     archiveRef,
@@ -91,8 +85,11 @@ export function useArchiveData({
     manifestState,
     retryManifest: () => setManifestRetry((value) => value + 1),
     requestSearch,
-    searchIndex: initialSearchIndex ?? (result?.english === english ? result.index : undefined),
-    searchError: result?.english === english && !result.index,
-    retrySearch: () => setSearchRetry((value) => value + 1),
+    searchIndex: result ?? undefined,
+    searchError: result === null,
+    retrySearch: () => {
+      requestSearch();
+      setIndexes((prev) => ({ ...prev, [language]: undefined }));
+    },
   };
 }

@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type Ref } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -10,6 +10,7 @@ import {
   ShareNetwork,
   WarningCircle,
 } from "@phosphor-icons/react";
+import { chineseTopics, englishTopics } from "virtual:reader-related";
 import thumbnails from "virtual:reader-thumbnails";
 import { Photo } from "../components/ReadingPhoto";
 import { platformNoteOnly, topicKey } from "../lib/catchup";
@@ -69,8 +70,11 @@ export const Headline = memo(function Headline({ text, period }: { text: string;
   );
 });
 
-type EntryProps = { entry: BriefEntry; english: boolean };
-function Flags({ entry, english, headline }: EntryProps & { headline: string }) {
+export type OnTopic = ((event: MouseEvent<HTMLAnchorElement>) => void) | false;
+type EntryProps = { entry: BriefEntry; english: boolean; onTopic?: OnTopic };
+type HeadlineProps = EntryProps & { headline: string };
+
+function storyWarnings({ entry, english, headline }: HeadlineProps) {
   const warnings: string[] = [];
   const t = (zh: string, en: string) => (english ? en : zh);
   if (entry.fact_status === "unconfirmed" || entry.entry_flags.includes("rumor") || entry.section === "rumors")
@@ -79,10 +83,15 @@ function Flags({ entry, english, headline }: EntryProps & { headline: string }) 
     warnings.push(!english && entry.timeNote.includes("未标明时区") ? "时区未明" : t("时间待核", "Time unverified"));
   else if (entry.entry_flags.includes("time_uncertain")) warnings.push(t("事件时间待核", "Event time unverified"));
   if (entry.title.title_zh_status === "provisional_translation" && !english && !headline.includes("暂译")) warnings.push("暂译");
-  return warnings.length ? (
+  return warnings.join(" · ");
+}
+
+export function StoryFlags(props: HeadlineProps) {
+  const warnings = storyWarnings(props);
+  return warnings ? (
     <span className="r-warning">
       <WarningCircle />
-      {warnings.join(" · ")}
+      {warnings}
     </span>
   ) : null;
 }
@@ -91,11 +100,15 @@ function subjectOf(entry: BriefEntry, english: boolean) {
   return (!english && entry.title.title_zh_cn) || entry.title.title_en || entry.headline;
 }
 
-function Source({ entry, english }: EntryProps) {
+function preferredSource(entry: BriefEntry) {
   // The visible shortcut for an official announcement should reach the
   // first-hand evidence. Keep the complete source list in publication order.
   const official = entry.fact_status === "official" ? entry.sources.find((source) => source.kind === "primary") : undefined;
-  const first = official ?? entry.sources.find((source) => source.kind !== "discovery") ?? entry.sources[0];
+  return official ?? entry.sources.find((source) => source.kind !== "discovery") ?? entry.sources[0];
+}
+
+function Source({ entry, english }: EntryProps) {
+  const first = preferredSource(entry);
   if (!first) return null;
   const label = first.kind === "discovery" ? (english ? "Tip · " : "线索 · ") + first.label : first.label;
   return (
@@ -115,29 +128,26 @@ function Source({ entry, english }: EntryProps) {
 export type ReadStory = (event: MouseEvent<HTMLAnchorElement>, id: string) => void;
 type PreviewProps = EntryProps & { editionId: string; open: ReadStory };
 
-function TopicLink({ entry, editionId, english, compact }: EntryProps & { editionId: string; compact?: boolean }) {
+function TopicLink({ entry, editionId, english, compact, onTopic }: EntryProps & { editionId: string; compact?: boolean }) {
   const topic = topicKey({ titleKey: entry.title.title_key, titleEn: entry.title.title_en });
-  const label = compact
-    ? english
-      ? "Topic history"
-      : "相关报道"
-    : entry.tracking
-      ? english
-        ? "Tracking"
-        : "持续跟踪"
-      : english
-        ? "History"
-        : "前情";
+  if (onTopic === false || !(english ? englishTopics : chineseTopics).has(topic)) return null;
+  const label = english ? "Related stories" : "相关报道";
   const title = label + " · " + subjectOf(entry, english);
   return (
-    <a className="r-topic-link" href={catchupTopicHref(topic, editionId, english)} aria-label={title} title={title}>
+    <a
+      className="r-topic-link"
+      onClick={onTopic}
+      href={catchupTopicHref(topic, editionId, english)}
+      aria-label={title}
+      title={title}
+    >
       <ClockCounterClockwise />
       {!compact && label}
     </a>
   );
 }
 
-export function Lead({ entry, edition, english, open }: EntryProps & { edition: BriefEdition; open: ReadStory }) {
+export function Lead({ entry, edition, english, open, onTopic }: EntryProps & { edition: BriefEdition; open: ReadStory }) {
   const { archiveTitle: title, id: editionId } = edition;
   const photo = imageOf(entry);
   // A copied link or a new tab must still find this story after the next issue.
@@ -147,24 +157,17 @@ export function Lead({ entry, edition, english, open }: EntryProps & { edition: 
   return (
     <article id={entry.id} className="r-lead-grid">
       {photo && (
-        <a
-          className="r-lead-image"
-          href={url}
-          onClick={(e) => open(e, entry.id)}
-          tabIndex={-1}
-          aria-haspopup="dialog"
-          aria-labelledby="r-edition-title"
-        >
+        <div className="r-lead-image">
           <Photo asset={photo} lead preview english={english} />
-        </a>
+        </div>
       )}
       <div className="r-lead-copy">
         <div className="r-kicker">
           <span>{english ? "Lead" : "头条"}</span>
-          <Flags entry={entry} english={english} headline={headline} />
+          <StoryFlags entry={entry} english={english} headline={headline} />
         </div>
         <h1 id="r-edition-title">
-          <a href={url} onClick={(e) => open(e, entry.id)} aria-haspopup="dialog">
+          <a className="r-lead-link" href={url} onClick={(e) => open(e, entry.id)} aria-haspopup="dialog">
             <Headline text={headline} period />
           </a>
         </h1>
@@ -173,28 +176,25 @@ export function Lead({ entry, edition, english, open }: EntryProps & { edition: 
         </p>
         <div className="r-source-line">
           <Source entry={entry} english={english} />
-          <TopicLink entry={entry} english={english} editionId={editionId} />
-          <a className="r-detail-link" href={url} onClick={(e) => open(e, entry.id)} aria-haspopup="dialog">
-            {english ? "Details" : "详情"}
-            <ArrowRight />
-          </a>
+          {entry.tracking && <span>{english ? "Tracking" : "持续跟踪"}</span>}
+          <TopicLink onTopic={onTopic} entry={entry} english={english} editionId={editionId} />
         </div>
       </div>
     </article>
   );
 }
 
-export function Story({ entry, english, open, editionId }: PreviewProps) {
+export function Story({ entry, english, open, editionId, onTopic }: PreviewProps) {
   const photo = imageOf(entry);
   const headline = listHeadline(entry, english, editionId);
   return (
     <article className="r-story" id={entry.id}>
       <div className="r-story-meta">
         <span>{sectionNames[entry.section][english ? 1 : 0]}</span>
-        <Flags entry={entry} english={english} headline={headline} />
+        <StoryFlags entry={entry} english={english} headline={headline} />
         <span className="r-story-references">
           <Source entry={entry} english={english} />
-          <TopicLink entry={entry} english={english} editionId={editionId} compact />
+          <TopicLink onTopic={onTopic} entry={entry} english={english} editionId={editionId} compact />
         </span>
       </div>
       {photo && <Photo asset={photo} preview thumbnail={thumbnails[photo.url]} english={english} />}
@@ -295,9 +295,12 @@ function titleRecord({ title_zh_cn: local, title_en: original, title_zh_status: 
   return [...new Set([name, original, titleNames[status]].filter(Boolean))].join(" · ");
 }
 
-export function Evidence({ entry, english }: EntryProps) {
+export function Evidence({ entry, english, linked }: EntryProps & { linked?: string }) {
   const t = (zh: string, en: string) => (english ? en : zh);
   const image = imageOf(entry);
+  // A report often supplies the photo too. Keep both roles and every credit,
+  // without repeating a destination or rearranging the evidence list.
+  const imageSource = image && entry.sources.find((source) => source.url === image.sourceUrl);
   return (
     <div className="r-evidence">
       <details>
@@ -344,60 +347,160 @@ export function Evidence({ entry, english }: EntryProps) {
           <ul>
             {entry.sources.map((source, index) => (
               <li key={source.url + index}>
-                <a href={source.url} target="_blank" rel="noreferrer">
-                  {source.label}
-                  <ArrowUpRight />
-                </a>
+                {source.url === linked ? (
+                  <bdi>{source.label}</bdi>
+                ) : (
+                  <a href={source.url} target="_blank" rel="noreferrer">
+                    {source.label}
+                    <ArrowUpRight />
+                  </a>
+                )}
                 <span>
                   {{ primary: t("一手", "Primary"), secondary: t("补充", "Secondary"), discovery: t("线索", "Tip") }[source.kind]}
+                  {image && source === imageSource && image.credit === source.label && t(" · 图源", " · Image")}
                 </span>
+                {image && source === imageSource && image.credit !== source.label && (
+                  <small>
+                    {t("图源", "Image")} · {image.credit}
+                  </small>
+                )}
               </li>
             ))}
           </ul>
-          {image ? (
+          {image && !imageSource && (
             <a href={image.sourceUrl} target="_blank" rel="noreferrer">
               {t("图源", "Image")} · {image.credit}
               <ArrowUpRight />
             </a>
-          ) : (
-            <p>{entry.imageNote || t("暂无可核实配图。", "No verified image available.")}</p>
           )}
+          {!image && <p>{entry.imageNote || t("暂无可核实配图。", "No verified image available.")}</p>}
         </div>
       </details>
     </div>
   );
 }
 
-export function StoryReader({
-  edition,
-  entries,
-  index,
+function StoryBody({
+  ref,
+  entry,
   english,
-  move,
-  close,
-}: {
-  edition: BriefEdition;
-  entries: BriefEntry[];
-  index: number;
-  english: boolean;
-  move: (id: string) => void;
-  close: () => void;
-}) {
-  const entry = entries[index];
-  const body = useRef<HTMLDivElement>(null);
-  const direction = useRef(0);
+  onTopic,
+  editionId,
+  title,
+  headline,
+  direction,
+}: HeadlineProps & { ref: Ref<HTMLDivElement>; editionId: string; title: string; direction: number }) {
   const t = (zh: string, en: string) => (english ? en : zh);
-  const topic = topicKey({ titleKey: entry.title.title_key, titleEn: entry.title.title_en });
-  const headline = fullHeadline(entry, english, edition.id);
-  const last = index === entries.length - 1;
+  useEffect(() => {
+    const previous = document.title;
+    const current = title + " · " + t("游戏圈动态", "Daily Game Brief");
+    document.title = current;
+    return () => {
+      if (document.title === current) document.title = previous;
+    };
+  }, [title, english]);
+  return (
+    <div
+      className="r-sheet-body"
+      ref={ref}
+      data-direction={direction}
+      tabIndex={0}
+      role="region"
+      aria-label={t("新闻正文", "Full story")}
+    >
+      <div className="r-story-detail" key={entry.id}>
+        <div className="r-kicker">
+          <span>{sectionNames[entry.section][english ? 1 : 0]}</span>
+          <StoryFlags entry={entry} english={english} headline={headline} />
+        </div>
+        <h2>
+          <Headline text={headline} />
+        </h2>
+        <Photo asset={imageOf(entry)} preview lead english={english} />
+        <p className="r-summary">
+          <Phrases text={entry.summary} prose />
+        </p>
+        <div className="r-source-line">
+          <Source entry={entry} english={english} />
+          {entry.tracking && <span>{t("持续跟踪", "Tracking")}</span>}
+          {entry.platforms.length > 0 && !platformNoteOnly(entry) && (
+            <ul className="r-platforms" aria-label={t("平台", "Platforms")}>
+              {entry.platforms.map((platform, i) => (
+                <li key={i} lang={english && /\p{Script=Han}/u.test(platform) ? "zh-CN" : undefined}>
+                  {platform}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div className="r-story-actions">
+          <TopicLink onTopic={onTopic} entry={entry} editionId={editionId} english={english} />
+          <Share url={readingHref(editionId, entry.id, english)} title={title} english={english} />
+        </div>
+        <Evidence entry={entry} english={english} linked={preferredSource(entry)?.url} />
+      </div>
+    </div>
+  );
+}
+
+type ReaderProps = { english: boolean; close: () => void } & (
+  | { children: ReactNode }
+  | { edition: BriefEdition; entries: BriefEntry[]; index: number; move: (id: string) => void; onTopic?: OnTopic }
+);
+
+export function StoryReader(props: ReaderProps) {
+  const direction = useRef(0);
+  const { english, close } = props;
+  const t = (zh: string, en: string) => (english ? en : zh);
+
+  // Run after the native dialog has opened and assigned its initial focus.
+  const body = useRef<HTMLDivElement>(null);
+  const entryId = "entries" in props ? props.entries[props.index].id : undefined;
   useLayoutEffect(() => {
-    const region = body.current!;
-    region.scrollTop = 0;
+    const region = body.current;
+    if (!region || !entryId) return;
+    // A cross-edition report may arrive after the topic view has gone.
+    // Restore its own position on entry, never on Previous or Next.
+    const saved = direction.current === 0 ? window.history.state?.readerPosition : undefined;
+    const returning = saved?.storyId === entryId && Number.isFinite(saved.sheet) && saved.sheet >= 0;
+    region.scrollTop = returning ? saved.sheet : 0;
+    const related = returning ? region.querySelector<HTMLElement>(".r-topic-link") : null;
+    if (related) {
+      related.focus({ preventScroll: true });
+      const viewport = region.getBoundingClientRect();
+      const link = related.getBoundingClientRect();
+      if (link.top < viewport.top || link.bottom > viewport.bottom) {
+        related.scrollIntoView?.({ block: "nearest", behavior: "instant" });
+      }
+      // A same-document fragment traversal may clear focus after popstate.
+      // Leave any deliberate focus change inside the dialog alone.
+      const frame = requestAnimationFrame(() => {
+        if (document.activeElement === document.body) related.focus({ preventScroll: true });
+      });
+      return () => cancelAnimationFrame(frame);
+    }
     // Focus can fall out of the native dialog when an in-story control
     // disappears, or when Previous becomes disabled on the first story.
     const active = document.activeElement;
     if (active?.matches(":disabled") || !region.closest("dialog")?.contains(active)) region.focus({ preventScroll: true });
-  }, [entry.id]);
+  }, [entryId]);
+
+  // Keep one native dialog from request through recovery and reading. A
+  // response arriving during the exit animation must not cancel dismissal.
+  if ("children" in props) {
+    const label = t("原期报道", "Original story");
+    return (
+      <Sheet label={label} title={label} english={english} onDismiss={close}>
+        <div className="r-sheet-body r-story-pending">{props.children}</div>
+      </Sheet>
+    );
+  }
+  const { edition, entries, index, move, onTopic } = props;
+  const entry = entries[index];
+  const headline = fullHeadline(entry, english, edition.id);
+  const warnings = storyWarnings({ entry, english, headline });
+  const title = warnings ? warnings + " · " + headline : headline;
+  const last = index === entries.length - 1;
   function step(delta: number) {
     if (!entries[index + delta]) return;
     direction.current = delta;
@@ -405,7 +508,7 @@ export function StoryReader({
   }
   return (
     <Sheet
-      label={headline}
+      label={title}
       english={english}
       onDismiss={close}
       onStep={step}
@@ -416,49 +519,16 @@ export function StoryReader({
         </span>
       }
     >
-      <div
-        className="r-sheet-body"
+      <StoryBody
         ref={body}
-        data-direction={direction.current}
-        tabIndex={0}
-        role="region"
-        aria-label={t("新闻正文", "Full story")}
-      >
-        <div className="r-story-detail" key={entry.id}>
-          <div className="r-kicker">
-            <span>{sectionNames[entry.section][english ? 1 : 0]}</span>
-            <Flags entry={entry} english={english} headline={headline} />
-          </div>
-          <h2>
-            <Headline text={headline} />
-          </h2>
-          <Photo asset={imageOf(entry)} preview lead english={english} />
-          <p className="r-summary">
-            <Phrases text={entry.summary} prose />
-          </p>
-          <div className="r-source-line">
-            <Source entry={entry} english={english} />
-            {entry.tracking && <span>{t("持续跟踪", "Tracking")}</span>}
-            {entry.platforms.length > 0 && !platformNoteOnly(entry) && (
-              <ul className="r-platforms" aria-label={t("平台", "Platforms")}>
-                {entry.platforms.map((platform, i) => (
-                  <li key={i} lang={english && /\p{Script=Han}/u.test(platform) ? "zh-CN" : undefined}>
-                    {platform}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-          <div className="r-story-actions">
-            <a className="r-topic-link" href={catchupTopicHref(topic, edition.id, english)}>
-              <ClockCounterClockwise />
-              {t("相关报道", "Topic history")}
-            </a>
-            <Share url={readingHref(edition.id, entry.id, english)} title={headline} english={english} />
-          </div>
-          <Evidence entry={entry} english={english} />
-        </div>
-      </div>
+        entry={entry}
+        english={english}
+        editionId={edition.id}
+        title={title}
+        headline={headline}
+        direction={direction.current}
+        onTopic={onTopic}
+      />
       {entries.length > 1 && (
         <div className="r-sheet-pager">
           <button disabled={!index} onClick={() => step(-1)} aria-keyshortcuts="ArrowLeft">
@@ -471,7 +541,7 @@ export function StoryReader({
           <span className="r-sr-only" role="status" aria-atomic="true">
             {english ? "Story " + (index + 1) + " of " + entries.length : "第 " + (index + 1) + " 条，共 " + entries.length + " 条"}
             {" · "}
-            {headline}
+            {title}
           </span>
           <button
             data-sheet-dismiss={last ? "" : undefined}

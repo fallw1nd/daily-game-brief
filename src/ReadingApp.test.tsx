@@ -3,6 +3,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ReadingApp from "./ReadingApp";
+import { chineseTopics } from "virtual:reader-related";
+import { topicKey } from "./lib/catchup";
 import * as loaders from "./data/briefLoader";
 import * as englishLoader from "./data/englishLoader";
 import { readingHref, readingLead, readingWindow } from "./lib/reading";
@@ -10,6 +12,7 @@ import latest from "../public/data/archive/2026/09/2026-09-07-daily.json";
 import manifestData from "../public/data/manifest.json";
 import calendarSnapshot from "../public/data/archive/2026/08/2026-08-31-daily.json";
 import { calendarDate, calendarWindow, loadReadingCalendar } from "./lib/reading-calendar";
+import december14 from "../public/data/archive/2026/12/2026-12-14-daily.json";
 import november11 from "../public/data/archive/2026/11/2026-11-11-daily.json";
 import november6 from "../public/data/archive/2026/11/2026-11-06-daily.json";
 import november7 from "../public/data/archive/2026/11/2026-11-07-daily.json";
@@ -25,6 +28,15 @@ const render = (value = edition, english = false) => {
   document.body.innerHTML = renderToStaticMarkup(<ReadingApp initialEdition={value} initialManifest={manifest} initialSearchIndex={search} english={english} />);
 };
 let root: Root | undefined;
+
+async function followBack(action: () => void) {
+  await act(async () => {
+    await new Promise<void>((resolve) => {
+      window.addEventListener("popstate", () => resolve(), { once: true });
+      action();
+    });
+  });
+}
 
 beforeEach(() => {
   vi.spyOn(loaders, "loadArchivedEdition").mockResolvedValue(calendarSnapshot as BriefEdition);
@@ -87,6 +99,23 @@ describe("reading sample", () => {
     expect(document.querySelector(".r-calendar-item h3")?.textContent).toBe("Original Game");
     expect(document.querySelector(".r-calendar-original")).toBeNull();
     expect(document.querySelector(".r-cover-unavailable")?.textContent).toContain("No verified cover");
+  });
+
+  it("distinguishes a shared credit from a single link without splitting a publisher name", () => {
+    const value = structuredClone(december14) as BriefEdition;
+    const item = value.upcoming.find(row => row.title.title_key === "sanitarium-enhanced")!;
+    value.upcoming = [item];
+    render(value);
+    const row = document.querySelector(".calendar-platform-record")!;
+    expect(row.querySelector(".calendar-credit")?.textContent).toBe(item.source.label);
+    expect(row.querySelectorAll("a")).toHaveLength(1);
+    expect(row.querySelector("a")?.textContent).toBe("store.steampowered.com");
+    expect(row.querySelector("a")?.getAttribute("href")).toBe(item.source.url);
+    expect(row.querySelector(".r-calendar-evidence p")?.textContent).toBe(item.note);
+    item.source.label = "ZA/UM Steam Community";
+    render(value, true);
+    expect(document.querySelector(".calendar-credit")).toBeNull();
+    expect(document.querySelector(".calendar-platform-record a")?.textContent).toBe(item.source.label);
   });
 
   it("shows Hutuo once while retaining both platform records, types, notes and source links", () => {
@@ -161,19 +190,26 @@ describe("reading sample", () => {
 
   it.each([false, true])("links the directory counts to focusable departments without interrupting the lead (English=%s)", english => {
     render(edition, english);
+    expect(document.querySelector(".r-lead")?.nextElementSibling).toBe(document.querySelector(".r-news-layout"));
+    expect(document.querySelector(".r-header a.r-contents")?.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(document.querySelector(".r-edition-directory")).toBeNull();
+    expect(document.querySelector(".r-release-index")).toBeNull();
+    expect(document.querySelectorAll("#upcoming")).toHaveLength(1);
+    window.history.replaceState(null, "", "#edition-directory");
+    render(edition, english);
     const shortcuts = document.querySelector(".r-section-nav")!;
     const links = shortcuts.querySelectorAll("a");
-    expect(document.querySelector(".r-lead")?.nextElementSibling).toBe(document.querySelector(".r-news-layout"));
-    expect(shortcuts.closest("details")?.id).toBe("edition-directory");
+    expect(shortcuts.closest("dialog")).toBeTruthy();
     expect(links.length).toBe(document.querySelectorAll(".r-department").length);
     for (const link of links) {
-      const section = document.getElementById(link.hash.slice(1))!;
-      expect(section.getAttribute("tabindex")).toBe("-1");
-      expect(section.querySelectorAll("article").length).toBeGreaterThan(0);
+      const target = document.getElementById(link.hash.slice(1))!;
+      const section = target.closest(".r-department")!;
+      expect(target.getAttribute("tabindex")).toBe("-1");
+      expect(target.querySelector("article")).toBe(section.querySelector("article"));
       expect(link.querySelector("span")?.textContent).toBe(String(section.querySelectorAll("article").length));
     }
-    expect(document.querySelector<HTMLDetailsElement>(".r-edition-directory")?.open).toBe(false);
     expect(document.querySelectorAll(".r-edition-directory li")).toHaveLength(edition.entries.length);
+    expect(document.querySelector(".r-edition-directory li:first-child .r-directory-lead")?.textContent).toBe(english ? "Lead" : "头条");
   });
 
   it("preserves both dates for Daily, legacy and cross-month windows", () => {
@@ -193,7 +229,8 @@ describe("reading sample", () => {
     const uncertain = { ...edition.entries[0], fact_status: "unconfirmed" as const, time_status: "date_only" as const, tracking: true };
     render({ ...edition, entries: [uncertain], leadEntryId: uncertain.id });
     expect(document.querySelector(".r-lead .r-warning")?.textContent).toContain("未经证实");
-    expect(document.querySelector(".r-lead .r-topic-link")?.textContent).toContain("持续跟踪");
+    expect(document.querySelector(".r-lead .r-source-line > span")?.textContent).toBe("持续跟踪");
+    expect(document.querySelector(".r-lead .r-topic-link")?.textContent).toContain("相关报道");
     expect(document.querySelector("dialog")).toBeNull();
     window.history.replaceState(null, "", "#" + uncertain.id);
     render({ ...edition, entries: [uncertain], leadEntryId: uncertain.id });
@@ -265,10 +302,10 @@ describe("reading sample", () => {
     const jade = container.querySelector<HTMLInputElement>('[data-color="jade"] input')!;
     await act(async () => jade.click());
     expect(localStorage.getItem("brief-accent")).toBe("jade");
-    expect(container.querySelector('.r-edition-line a')).toBeNull();
+    expect(container.querySelector('.r-edition-line a')?.getAttribute("href")).toBe("#edition-directory");
     const editionBar = container.querySelector('.r-edition-bar')!;
     expect(editionBar.firstElementChild?.className).toBe('r-edition-line');
-    expect(editionBar.querySelectorAll('.cu-entry button')).toHaveLength(1);
+    expect(editionBar.querySelectorAll('.cu-entry a')).toHaveLength(1);
     expect(editionBar.querySelector('.r-weekly-link')).toBeNull();
     expect(editionBar.querySelector('nav a[href="#outlook"]')?.textContent).toBe('风向');
     expect(container.querySelector('#upcoming + #outlook')).not.toBeNull();
@@ -487,26 +524,37 @@ it("opens and closes the single catch-up entrance while preserving original read
   document.body.append(container);
   root = createRoot(container);
   await act(async () => root!.render(<ReadingApp initialEdition={edition} initialManifest={manifest} initialSearchIndex={search} />));
-  const entrance = container.querySelector('.cu-entry button') as HTMLButtonElement;
+  const entrance = container.querySelector('.cu-entry a') as HTMLAnchorElement;
   await act(async () => entrance.click());
   expect(window.location.search).toContain('catchup=1');
   expect(container.querySelector('#catchup')).not.toBeNull();
   expect(container.querySelector('#content')?.closest('[hidden]')).not.toBeNull();
   expect(container.querySelector('#archive')).not.toBeNull();
   expect(container.querySelector('#upcoming')).not.toBeNull();
-  await act(async () => (container.querySelector('.cu-back') as HTMLButtonElement).click());
+  expect(container.querySelectorAll(".cu-back")).toHaveLength(1);
+  expect(container.querySelector(".r-header a.r-contents")).toBeNull();
+  expect(container.querySelector('.r-header a[href="#content"]')).toBeNull();
+  await followBack(() => container.querySelector<HTMLAnchorElement>(".cu-back")!.click());
   expect(window.location.search).not.toContain('catchup=1');
   expect(container.querySelector('#content')?.closest('[hidden]')).toBeNull();
 });
 
 
 describe("topic history navigation", () => {
-  it("links each story to its exact topic in full indexed coverage", () => {
-    render();
-    for (const entry of edition.entries) {
-      const href = document.querySelector<HTMLAnchorElement>(`article[id="${entry.id}"] .r-topic-link`)!.href;
-      const params = new URL(href).searchParams;
-      expect(params.get("cuTopic")).toBe(entry.title.title_key);
+  it("links only to topics that contain another indexed story", () => {
+    const standalone = { ...edition.entries[0], title: { ...edition.entries[0].title, title_key: "unpublished-singleton" } };
+    const value = { ...edition, entries: [standalone, ...edition.entries.slice(1)] };
+    render(value);
+    expect(document.getElementById(standalone.id)?.querySelector(".r-topic-link")).toBeNull();
+    for (const entry of value.entries) {
+      const key = topicKey({ titleKey: entry.title.title_key, titleEn: entry.title.title_en });
+      const link = document.getElementById(entry.id)?.querySelector<HTMLAnchorElement>(".r-topic-link");
+      if (!chineseTopics.has(key)) {
+        expect(link).toBeNull();
+        continue;
+      }
+      const params = new URL(link!.href).searchParams;
+      expect(params.get("cuTopic")).toBe(key);
       expect(params.get("edition")).toBe(edition.id);
       expect(params.get("cuDays")).toBe("all");
     }
@@ -517,8 +565,8 @@ describe("topic history navigation", () => {
     root = createRoot(document.getElementById("root")!);
     await act(async () => root!.render(<ReadingApp initialEdition={edition} initialManifest={manifest} initialSearchIndex={search} />));
     await act(async () => { await vi.dynamicImportSettled(); });
-    const select = document.querySelector<HTMLSelectElement>(".cu select")!;
-    await act(async () => { select.value = "title:archive"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    await act(async () => document.querySelector<HTMLInputElement>("#cu-topic-search")!.focus());
+    await act(async () => document.querySelector<HTMLElement>('[role="option"][data-topic="title:archive"]')!.click());
     const href = document.querySelector<HTMLAnchorElement>('.r-controls a[lang="en"]')!.href;
     const params = new URL(href).searchParams;
     expect(params.get("cuTopic")).toBe("title:archive");
@@ -551,19 +599,21 @@ it.each([false, true])("moves keyboard focus when opening and closing catch-up (
   const container = document.createElement("div"); document.body.append(container);
   root = createRoot(container);
   await act(async () => root!.render(<ReadingApp initialEdition={edition} initialManifest={manifest} initialSearchIndex={search} english={english} />));
-  const entrance = container.querySelector<HTMLButtonElement>(".cu-entry button")!;
   for (let i = 0; i < 2; i++) {
+    const entrance = container.querySelector<HTMLAnchorElement>(".cu-entry a")!;
     await act(async () => { entrance.focus(); entrance.click(); });
     expect(document.activeElement).toBe(container.querySelector("#cu-title"));
     expect(container.querySelector("#cu-title")?.getAttribute("tabindex")).toBe("-1");
-    const close = container.querySelector<HTMLButtonElement>(".cu-back")!;
-    await act(async () => { close.focus(); close.click(); });
-    expect(document.activeElement).toBe(entrance);
+    const close = container.querySelector<HTMLAnchorElement>(".cu-back")!;
+    close.focus();
+    await followBack(() => close.click());
+    expect(document.activeElement).toBe(container.querySelector(".cu-entry a"));
   }
 });
 
 it.each(["content", "upcoming", "archive"])("leaves catch-up for %s in a single history step and restores it on Back", async anchor => {
   vi.spyOn(window, "requestAnimationFrame").mockReturnValue(0);
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   const savedSearch = "?view=reading&edition=2026-09-07-daily&lang=en&q=archive&results=24&catchup=1&cuDays=all&cuTopic=title%3Aarchive&cuLimit=24";
   window.history.replaceState(null, "", `/daily-game-brief/${savedSearch}#catchup`);
   const container = document.createElement("div"); document.body.append(container);
@@ -575,7 +625,9 @@ it.each(["content", "upcoming", "archive"])("leaves catch-up for %s in a single 
   const link = container.querySelector<HTMLAnchorElement>(`.r-header nav a[href$="#${anchor}"]`)!;
   const href = new URL(link.href);
   expect(href.searchParams.has("catchup")).toBe(false);
-  expect(href.searchParams.get("cuTopic")).toBe("title:archive");
+  expect(href.searchParams.has("cuTopic")).toBe(false);
+  expect(href.searchParams.has("cuDays")).toBe(false);
+  expect(href.searchParams.get("q")).toBe("archive");
   expect(href.searchParams.get("lang")).toBe("en");
   const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
   await act(async () => { link.dispatchEvent(event); });
@@ -583,7 +635,7 @@ it.each(["content", "upcoming", "archive"])("leaves catch-up for %s in a single 
   expect(push).toHaveBeenCalledTimes(1);
   expect(window.location.href).toBe(href.href);
   expect(container.querySelector("#catchup")).toBeNull();
-  expect(target.scrollIntoView).toHaveBeenCalledWith({ block: "start" });
+  if (anchor !== "content") expect(target.scrollIntoView).toHaveBeenCalledWith({ block: "start", behavior: "instant" });
   expect(document.activeElement).toBe(target);
   expect(target.tabIndex).toBe(-1);
   await act(async () => {
@@ -594,7 +646,7 @@ it.each(["content", "upcoming", "archive"])("leaves catch-up for %s in a single 
   });
   expect(window.location.search).toBe(savedSearch);
   expect(container.querySelector("#catchup")).not.toBeNull();
-  expect(container.querySelector<HTMLSelectElement>(".cu select")?.value).toBe("title:archive");
+  expect(container.querySelector<HTMLInputElement>("#cu-topic-search")?.dataset.topic).toBe("title:archive");
   expect(container.querySelector("#cu-title")).not.toBe(document.activeElement);
   await act(async () => {
     await new Promise<void>(resolve => {
@@ -627,7 +679,7 @@ it.each([{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: tru
   expect(new URL(link.href).searchParams.has("catchup")).toBe(false);
 });
 
-it.each(["content", "upcoming", "archive", "top"])("does not let stale archive-search restoration override an explicit %s destination", async anchor => {
+it.each(["content", "upcoming", "archive", "outlook"])("does not let stale archive-search restoration override an explicit %s destination", async anchor => {
   const frames = new Map<number, FrameRequestCallback>();
   let frameId = 0;
   vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => { frames.set(++frameId, callback); return frameId; });
@@ -645,24 +697,23 @@ it.each(["content", "upcoming", "archive", "top"])("does not let stale archive-s
   });
   const target = container.querySelector<HTMLElement>(`#${anchor}`)!;
   target.scrollIntoView = vi.fn();
-  const control = anchor === "top" ? container.querySelector<HTMLButtonElement>(".cu-back")! : container.querySelector<HTMLAnchorElement>(`.r-header nav a[href$="#${anchor}"]`)!;
+  const control = container.querySelector<HTMLAnchorElement>(`.r-header nav a[href$="#${anchor}"]`)!;
   await act(async () => control.click());
   expect(window.history.state).toEqual({ unrelated: "keep", catchupPosition: null, readingSearch: null });
   await act(async () => {
     for (const [id, callback] of frames) { frames.delete(id); callback(0); }
   });
   expect(scroll).not.toHaveBeenCalledWith({ top: 6700, behavior: "instant" });
-  if (anchor === "top") {
-    expect(scroll).toHaveBeenCalledWith({ top: 0 });
-    expect(document.activeElement).toBe(container.querySelector(".cu-entry button"));
-  } else expect(target.scrollIntoView).toHaveBeenCalledWith({ block: "start" });
+  expect(document.activeElement).toBe(target);
+  if (anchor === "content") expect(scroll).toHaveBeenCalledWith({ top: 0 });
+  else expect(target.scrollIntoView).toHaveBeenCalledWith({ block: "start", behavior: "instant" });
   await act(async () => {
     await new Promise<void>(resolve => {
       window.addEventListener("popstate", () => resolve(), { once: true });
       window.history.back();
     });
   });
-  expect(window.history.state).toEqual(originalState);
+  expect(window.history.state).toMatchObject(originalState);
   expect(container.querySelector("#catchup")).not.toBeNull();
 });
 
@@ -677,7 +728,7 @@ it("labels the skip link for the current view and targets a focusable section", 
   expect(link.textContent).toBe("跳到主题追踪");
   expect(link.hash).toBe("#catchup");
   expect(container.querySelector(link.hash)?.getAttribute("tabindex")).toBe("-1");
-  await act(async () => container.querySelector<HTMLButtonElement>(".cu-back")!.click());
+  await act(async () => container.querySelector<HTMLAnchorElement>(".cu-back")!.click());
   expect(link.textContent).toBe("跳到新闻正文");
   expect(link.hash).toBe("#content");
   expect(container.querySelector(link.hash)?.getAttribute("tabindex")).toBe("-1");

@@ -6,7 +6,10 @@ export function withArchiveFilters(href: string, filters?: URLSearchParams) {
     const value = filters.get(key);
     if (value) carried.set(key, value);
   }
-  return carried.size ? href + (href.includes("?") ? "&" : "?") + carried : href;
+  if (!carried.size) return href;
+  const hash = href.indexOf("#");
+  const path = hash < 0 ? href : href.slice(0, hash);
+  return path + (path.includes("?") ? "&" : "?") + carried + (hash < 0 ? "" : href.slice(hash));
 }
 
 export function weeklyHref(week = "latest", edition?: string, backToEnglish = false, base = import.meta.env.BASE_URL, filters?: URLSearchParams): string {

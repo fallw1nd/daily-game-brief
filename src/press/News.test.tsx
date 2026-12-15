@@ -10,6 +10,12 @@ import type { BriefEdition, BriefEntry, EnglishLocaleOverlay } from "../types";
 import { Evidence, Lead, Story, StoryReader } from "./News";
 import { fullHeadline, headlineParts } from "./typography";
 
+// New issues can turn today's single-story topic into a series.
+vi.mock("virtual:reader-related", () => ({
+  englishTopics: new Set(["escape-from-tarkov"]),
+  chineseTopics: new Set(["escape-from-tarkov", "injustice-3"]),
+}));
+
 const edition = current as BriefEdition;
 const old = early as BriefEdition;
 const first = readingLead(edition)!;
@@ -89,7 +95,12 @@ describe("daily headlines and evidence", () => {
     );
     expect(node("h1").textContent).toBe(edition.archiveTitle);
     const anchors = document.querySelectorAll<HTMLAnchorElement>('a[aria-haspopup="dialog"]');
-    expect(anchors).toHaveLength(4);
+    expect(anchors).toHaveLength(2);
+    expect(node(".r-lead-image img")).not.toBeNull();
+    expect(node(".r-lead-image").closest("a")).toBeNull();
+    expect(node(".r-lead-summary").closest("a")).toBeNull();
+    expect(node(".r-lead-grid h1 a")).toBe(anchors[0]);
+    expect(node(".r-lead-grid .r-source").getAttribute("target")).toBe("_blank");
     for (const link of anchors) {
       const target = new URL(link.href);
       expect(target.searchParams.get("edition")).toBe(edition.id);
@@ -97,6 +108,33 @@ describe("daily headlines and evidence", () => {
       expect(target.hash).toBe("#" + link.closest("article")!.id);
       expect(link.getAttribute("aria-hidden")).not.toBe("true");
     }
+  });
+
+  it("keeps editorial tracking distinct from related reporting, including single-story topics", async () => {
+    const single = { ...edition.entries[1], tracking: true };
+    await mount(
+      <>
+        <Lead edition={edition} entry={single} english={false} open={vi.fn()} />
+        <Story editionId={edition.id} entry={single} english={false} open={vi.fn()} />
+        <Reader entries={[single]} />
+      </>
+    );
+    expect(document.querySelectorAll(".r-topic-link")).toHaveLength(0);
+    expect(node(".r-lead-copy").textContent).toContain("持续跟踪");
+    expect(node(".r-story-detail .r-source-line").textContent).toContain("持续跟踪");
+    await mount(<Lead edition={edition} entry={first} english={false} open={vi.fn()} />);
+    expect(node(".r-topic-link").textContent).toBe("相关报道");
+    expect(node(".r-topic-link").getAttribute("href")).toContain("cuTopic=escape-from-tarkov");
+  });
+
+  it("exposes a topic only in the languages with another published story", async () => {
+    const story = { ...first, title: { ...first.title, title_key: "injustice-3" } };
+    await mount(<Reader entries={[story]} />);
+    expect(node(".r-topic-link").textContent).toBe("相关报道");
+    await mount(<Reader entries={[story]} english />);
+    expect(node(".r-topic-link")).toBeNull();
+    await mount(<Reader entries={[first]} english />);
+    expect(node(".r-topic-link").textContent).toBe("Related stories");
   });
 
   it("restores missing twice-daily subjects without altering modern reports", async () => {
@@ -145,9 +183,42 @@ describe("daily headlines and evidence", () => {
     const entry = (september as BriefEdition).entries.find((e) => e.id === "2026-09-13-daily-news-0")!;
     await mount(<Reader entries={[entry]} />);
     expect(node(".r-source").textContent).toBe("Xbox Wire");
-    expect(Array.from(document.querySelectorAll<HTMLAnchorElement>(".r-evidence li a"), (el) => el.href)).toEqual(
-      entry.sources.map((source) => source.url)
+    expect(Array.from(document.querySelectorAll(".r-evidence li > :first-child"), (el) => el.textContent)).toEqual(
+      entry.sources.map((source) => source.label)
     );
+    expect(node(".r-evidence li bdi").textContent).toBe("Xbox Wire");
+    const urls = Array.from(document.querySelectorAll<HTMLAnchorElement>('dialog a[target="_blank"]'), (el) => el.href);
+    expect(urls.sort()).toEqual(entry.sources.map((source) => source.url).sort());
+  });
+
+  it("keeps a single usable shortcut for the story, evidence and matching photo, with separate credits", async () => {
+    const image = { ...first.images![0], credit: "Studio credit" };
+    await mount(<Reader entries={[{ ...first, images: [image] }]} />);
+    await click(".r-evidence summary");
+    expect(node<HTMLAnchorElement>(".r-source-line .r-source").href).toBe(first.sources[0].url);
+    expect(document.querySelectorAll('dialog a[target="_blank"]')).toHaveLength(1);
+    expect(node(".r-evidence li").textContent).toBe("AUTOMATON补充图源 · Studio credit");
+    const separate = { ...image, sourceUrl: image.sourceUrl + "?ref=image" };
+    await mount(<Reader entries={[{ ...first, images: [separate] }]} />);
+    expect(document.querySelectorAll('dialog a[target="_blank"]')).toHaveLength(2);
+    expect(node<HTMLAnchorElement>(".r-evidence a").href).toBe(separate.sourceUrl);
+  });
+
+  it("links one source once in the evidence panel even when it supplies the photo", async () => {
+    await mount(<Evidence entry={first} english={false} />);
+    expect(document.querySelectorAll(".r-evidence a")).toHaveLength(1);
+    expect(node(".r-evidence li").textContent).toBe("AUTOMATON补充 · 图源");
+    const image = { ...first.images![0], credit: "Studio credit" };
+    const story = { ...first, images: [image] };
+    await mount(<Evidence entry={story} english />);
+    expect(document.querySelectorAll(".r-evidence a")).toHaveLength(1);
+    expect(node(".r-evidence li a").textContent).toBe("AUTOMATON");
+    expect(node(".r-evidence li span").textContent).toContain("Secondary");
+    expect(node(".r-evidence li small").textContent).toBe("Image · Studio credit");
+    const different = { ...image, sourceUrl: image.sourceUrl + "?ref=image" };
+    await mount(<Evidence entry={{ ...first, images: [different] }} english />);
+    expect(document.querySelectorAll(".r-evidence a")).toHaveLength(2);
+    expect(node<HTMLAnchorElement>(".r-evidence-panel > a").href).toBe(different.sourceUrl);
   });
 
   it("distinguishes supplemental records inside ordinary news from this edition's current reports", async () => {
@@ -232,6 +303,29 @@ describe("daily headlines and evidence", () => {
 });
 
 describe("story reader", () => {
+  it("includes editorial qualifications in the dialog, page announcement and native share title", async () => {
+    const pageTitle = document.title;
+    const share = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { share });
+    const uncertain: BriefEntry = {
+      ...first,
+      fact_status: "unconfirmed",
+      time_status: "verified",
+      entry_flags: ["time_uncertain"],
+    };
+    await mount(<Reader entries={[second, uncertain]} />);
+    await click(".r-sheet-pager button:last-child");
+    const title = "未经证实 · 事件时间待核 · " + first.headline;
+    expect(document.title).toBe(title + " · 游戏圈动态");
+    expect(node("dialog").getAttribute("aria-label")).toBe(title);
+    expect(node('[role="status"]').textContent).toContain(title);
+    expect(node("h2").textContent).toBe(first.headline);
+    await click(".r-story-actions button:last-child");
+    expect(share).toHaveBeenCalledWith({ title, url: expect.stringContaining("#" + first.id) });
+    await mount(null);
+    expect(document.title).toBe(pageTitle);
+  });
+
   it("preserves a keyboard user's focused region across multiple page changes, with a fresh scroll and evidence state", async () => {
     await mount(<Reader />);
     const body = node(".r-sheet-body");
@@ -254,6 +348,45 @@ describe("story reader", () => {
     expect(await key("ArrowRight", { altKey: true })).toBe(false);
     expect(await key("ArrowRight", { isComposing: true })).toBe(false);
     expect(node("h2").textContent).toBe(first.headline);
+  });
+
+  it("restores the related link and scroll when a cross-edition story mounts, without replaying it on paging", async () => {
+    const frame = vi.fn((_callback: FrameRequestCallback) => 7);
+    const cancel = vi.fn();
+    vi.stubGlobal("requestAnimationFrame", frame);
+    vi.stubGlobal("cancelAnimationFrame", cancel);
+    const previous = history.state;
+    try {
+      history.replaceState({ readerPosition: { storyId: first.id, sheet: 229 } }, "");
+      await mount(<Reader />);
+      const body = node(".r-sheet-body");
+      expect(body.scrollTop).toBe(229);
+      const related = node(".r-story-actions .r-topic-link");
+      expect(document.activeElement).toBe(related);
+      related.blur();
+      expect(document.activeElement).toBe(document.body);
+      frame.mock.calls[0][0](0);
+      expect(document.activeElement).toBe(related);
+      await key("ArrowRight");
+      expect(cancel).toHaveBeenCalledWith(7);
+      expect(body.scrollTop).toBe(0);
+      await key("ArrowLeft");
+      expect(body.scrollTop).toBe(0);
+      expect(document.activeElement).not.toBe(node(".r-story-actions .r-topic-link"));
+      for (const readerPosition of [
+        { storyId: second.id, sheet: 229 },
+        { storyId: first.id, sheet: Infinity },
+      ]) {
+        await mount(null);
+        history.replaceState({ readerPosition }, "");
+        await mount(<Reader />);
+        expect(node(".r-sheet-body").scrollTop).toBe(0);
+        expect(document.activeElement).not.toBe(node(".r-story-actions .r-topic-link"));
+      }
+      expect(frame).toHaveBeenCalledTimes(1);
+    } finally {
+      history.replaceState(previous, "");
+    }
   });
 
   it("leaves selected text and manual-copy caret movement to the browser", async () => {

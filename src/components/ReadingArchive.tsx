@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react";
-import { ArrowDown, ArrowRight, CalendarBlank, CaretDown, MagnifyingGlass, X } from "@phosphor-icons/react";
+import { ArrowDown, ArrowRight, ArrowUp, CalendarBlank, CaretDown, MagnifyingGlass, X } from "@phosphor-icons/react";
 import { initialEditions, pageSize, readArchiveFilters, writeArchiveFilters, type ArchiveFilters } from "../lib/archive-location";
+import { archiveEditionQuery } from "../lib/archive-lookup";
+import { primaryClick, readingRowShift } from "../lib/reader-location";
 import { normalizeArchiveText, searchArchiveEntries } from "../lib/brief";
 import { Headline } from "../press/News";
+import { useSectionPosition } from "../press/useSectionPosition";
 import { readingHref, readingStatus } from "../lib/reading";
 import type { BriefManifestItem, BriefSearchEntry, BriefSearchIndex } from "../types";
 
@@ -19,6 +22,7 @@ interface ArchiveProps {
   retrySearch: () => void;
   search: string;
   onLocationChange: (search: string) => void;
+  onRead?: (event: MouseEvent<HTMLAnchorElement>) => void;
 }
 
 const graphemes = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : undefined;
@@ -74,6 +78,11 @@ function matchingField(item: BriefSearchEntry, term: string, english: boolean) {
   if (matches(item.region)) return { label: english ? "Region" : "地区", value: item.region };
 }
 
+function keepTop(element: HTMLElement, top: number) {
+  const shift = readingRowShift(element, top);
+  if (Math.abs(shift) > 1) window.scrollTo({ top: window.scrollY + shift, behavior: "instant" });
+}
+
 export function ReadingArchive({
   ref,
   english,
@@ -87,25 +96,50 @@ export function ReadingArchive({
   retrySearch,
   search,
   onLocationChange,
+  onRead,
 }: ArchiveProps) {
   const t = (zh: string, en: string) => (english ? en : zh);
   const input = useRef<HTMLInputElement>(null);
+  const positionSection = useSectionPosition();
   const nextRow = useRef<number | null>(null);
+  const pendingEnter = useRef<string | null>(null);
   const enterTarget = useRef<EventTarget | null>(null);
   const filters = readArchiveFilters(search);
   const { query, month, editionLimit, resultLimit } = filters;
   const [draft, setDraft] = useState<string | null>(null);
   const term = normalizeArchiveText(query).trim();
-  const { months, issues } = useMemo(() => {
-    const months = [...new Set(editions.map((item) => item.date.slice(0, 7)))];
-    if (month && !months.includes(month)) months.unshift(month);
-    return { months, issues: month ? editions.filter((item) => item.date.startsWith(month)) : editions };
-  }, [editions, month]);
-  const results = useMemo(() => {
-    if (!term || !searchIndex) return [];
-    const entries = month ? searchIndex.entries.filter((item) => item.date.startsWith(month)) : searchIndex.entries;
-    return searchArchiveEntries(entries, term);
-  }, [month, searchIndex, term]);
+  const lookup = archiveEditionQuery(term);
+  const searching = Boolean(term) && lookup === undefined;
+  const { months, monthMissing } = useMemo(() => {
+    // During a catalogue outage a published localised index can still filter stories.
+    const source = manifestState === "ready" ? editions : (searchIndex?.entries ?? editions);
+    const months = [...new Set(source.map((item) => item.date.slice(0, 7)))];
+    const monthMissing = Boolean(month && !months.includes(month));
+    if (monthMissing) months.unshift(month);
+    return { months, monthMissing };
+  }, [editions, manifestState, month, searchIndex]);
+
+  // Search once across all months so the empty state can offer a real result.
+  const matchingStories = useMemo(
+    () => (searching && searchIndex ? searchArchiveEntries(searchIndex.entries, term) : []),
+    [searching, searchIndex, term]
+  );
+  const results = useMemo(
+    () => (month ? matchingStories.filter((item) => item.date.startsWith(month)) : matchingStories),
+    [matchingStories, month]
+  );
+  const matchingEditions = useMemo(
+    () => lookup === undefined ? editions : editions.filter((item) => item.date === lookup || item.issueNumber === lookup),
+    [editions, lookup]
+  );
+  const issues = useMemo(
+    () => (month ? matchingEditions.filter((item) => item.date.startsWith(month)) : matchingEditions),
+    [matchingEditions, month]
+  );
+  const count = searching ? results.length : issues.length;
+  const allMonthsCount = searching ? matchingStories.length : matchingEditions.length;
+  const failed = searching ? searchError : manifestState === "error";
+  const loading = searching ? !searchIndex && !searchError : manifestState === "loading";
 
   function update(changes: Partial<ArchiveFilters>) {
     const url = writeArchiveFilters(new URL(window.location.href), { ...filters, ...changes });
@@ -114,6 +148,7 @@ export function ReadingArchive({
   }
 
   function commitQuery(value: string) {
+    pendingEnter.current = null;
     setDraft(null);
     if (query !== value) update({ query: value, resultLimit: pageSize });
   }
@@ -128,46 +163,93 @@ export function ReadingArchive({
     // Firefox can report a click count of 1 for Enter on a link after a pointer action.
     const keyboard = event.detail === 0 || enterTarget.current === row;
     enterTarget.current = null;
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!primaryClick(event)) return;
+    if (searching) onRead?.(event);
+    // An in-place reader owns its own history and focus. Only a full page
+    // navigation needs a restoration bookmark on the outgoing entry.
+    if (event.defaultPrevented) return;
     const readingSearch = { search, href: row.href, top: row.getBoundingClientRect().top, keyboard };
     window.history.replaceState({ ...window.history.state, readingSearch }, "");
   }
 
-  // Restore the clicked row relative to the viewport, even if the calendar above has changed height.
-  const listReady = term ? Boolean(searchIndex) : manifestState === "ready";
+  // A saved position bypasses the page's initial anchor scroll. Even a failed
+  // request or a removed row must land in the archive, with a usable way out.
   useEffect(() => {
     const saved = window.history.state?.readingSearch;
-    if (!listReady || saved?.search !== search || !Number.isFinite(saved.top) || ref.current?.closest("[hidden]")) return;
-    const row = Array.from(ref.current?.querySelectorAll("a") ?? []).find((link) => link.href === saved.href);
-    if (!row) return;
-    let second = 0;
-    const first = requestAnimationFrame(() => {
-      second = requestAnimationFrame(() => {
-        if (saved.keyboard) row.focus({ preventScroll: true });
-        window.scrollTo({ top: window.scrollY + row.getBoundingClientRect().top - saved.top, behavior: "instant" });
+    const archive = ref.current;
+    if (!archive || archive.closest("[hidden]")) return;
+    if (!saved) {
+      // WebKit does not anchor the active input when the weekly issue above
+      // finishes loading. Hold its current position only until the next gesture.
+      const field = input.current;
+      if (!field || document.activeElement !== field) return;
+      const top = field.getBoundingClientRect().top;
+      if (top < 0 || top >= window.innerHeight) return;
+      return positionSection("archive", () => {
+        if (document.activeElement === field) keepTop(field, top);
       });
+    }
+    if (saved.search !== search || !Number.isFinite(saved.top) || typeof saved.href !== "string") {
+      // A previous reader stored only the query and document Y position.
+      // Never apply that offset to a different edition or a shorter result set.
+      if (window.location.hash !== "#archive") return;
+      window.history.replaceState({ ...window.history.state, readingSearch: null }, "");
+      return positionSection("archive");
+    }
+    const row = Array.from(archive.querySelectorAll("a")).find((link) => link.href === saved.href);
+    let restored = false;
+    return positionSection("archive", () => {
+      if (!restored) {
+        if (window.history.state?.readingSearch?.href !== saved.href) return;
+        if (saved.keyboard && !loading) {
+          const retry = archive.querySelector<HTMLButtonElement>(".r-archive-retry");
+          (row ?? retry ?? input.current)?.focus({ preventScroll: true });
+        }
+        if (!failed && !loading) {
+          window.history.replaceState({ ...window.history.state, readingSearch: null }, "");
+        }
+        restored = true;
+      }
+      if (!row) {
+        archive.scrollIntoView?.({ block: "start", behavior: "instant" });
+      } else if (row.isConnected) {
+        keepTop(row, saved.top);
+      }
     });
-    return () => {
-      cancelAnimationFrame(first);
-      cancelAnimationFrame(second);
-    };
-  }, [listReady, ref, search]);
+  }, [failed, loading, positionSection, ref, search]);
 
   function showMore(event: MouseEvent<HTMLButtonElement>) {
-    const limit = term ? resultLimit : editionLimit;
+    const limit = searching ? resultLimit : editionLimit;
     if (event.detail === 0 || enterTarget.current === event.currentTarget) nextRow.current = limit;
     enterTarget.current = null;
-    update(term ? { resultLimit: limit + pageSize } : { editionLimit: limit + pageSize });
+    update(searching ? { resultLimit: limit + pageSize } : { editionLimit: limit + pageSize });
+  }
+
+  function focusRow(index: number) {
+    const links = ref.current?.querySelectorAll<HTMLAnchorElement>(".r-archive-list > a, .r-search-result");
+    const target = links?.[index];
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: "start", behavior: "instant" });
   }
 
   useEffect(() => {
-    if (nextRow.current === null) return;
-    const links = ref.current?.querySelectorAll<HTMLAnchorElement>(".r-archive-list > a, .r-search-result");
-    const target = links?.[nextRow.current];
-    target?.focus({ preventScroll: true });
-    target?.scrollIntoView?.({ block: "start", behavior: "instant" });
+    if (loading) return;
+    if (pendingEnter.current === search && document.activeElement === input.current) {
+      if (failed) ref.current?.querySelector<HTMLButtonElement>(".r-archive-retry")?.focus();
+      else focusRow(0);
+    } else if (nextRow.current !== null) {
+      focusRow(nextRow.current);
+    }
+    pendingEnter.current = null;
     nextRow.current = null;
-  }, [editionLimit, resultLimit, ref]);
+  }, [search, failed, loading]);
+
+  function retry() {
+    // Keep a keyboard user's place while the temporary retry button disappears.
+    (searching ? input.current : ref.current)?.focus({ preventScroll: true });
+    if (searching) retrySearch();
+    else retryManifest?.();
+  }
 
   const more = (count: number, limit: number, label: string) => {
     if (count <= limit) return null;
@@ -189,13 +271,49 @@ export function ReadingArchive({
     );
   };
 
+  function countLabel(total: number) {
+    return searching
+      ? t(`${total} 条新闻`, `${total} ${total === 1 ? "story" : "stories"}`)
+      : t(`${total} 期`, `${total} ${total === 1 ? "edition" : "editions"}`);
+  }
+
+  function status() {
+    if (failed) {
+      return searching
+        ? t("搜索暂时不可用。", "Search is temporarily unavailable.")
+        : t("归档目录暂时无法读取。", "The archive list could not be loaded.");
+    }
+    if (loading) {
+      return searching
+        ? t("正在搜索…", "Searching…")
+        : t("正在读取归档目录…", "Loading archive list…");
+    }
+    if (count) return term ? countLabel(count) : null;
+    if (searching && !searchIndex?.entries.length)
+      return t("暂无可搜索的新闻。", "No indexed stories are available.");
+    if (monthMissing && manifestState === "ready")
+      return t("此月暂无可读简报。", "No editions available for this month.");
+    if (month && allMonthsCount > 0 && term)
+      return searching
+        ? t("本月没有匹配的新闻。", "No matching stories this month.")
+        : t("本月没有匹配的期次。", "No matching editions this month.");
+    if (searching) return t("没有匹配的新闻。", "No matching stories.");
+    if (term) return t("没有匹配的期次。", "No matching editions.");
+    return t("暂无归档简报。", "No archived editions yet.");
+  }
+
+  const message = status();
+  const emptyMonth = Boolean(month) && !count && !failed && !loading;
+  const canBroaden = emptyMonth && allMonthsCount > 0;
+  const canReset = emptyMonth && !allMonthsCount && monthMissing && manifestState === "ready" && editions.length > 0;
+
   return (
     <section
       ref={ref}
       id="archive"
       tabIndex={-1}
       className="r-archive"
-      aria-busy={term ? !searchIndex && !searchError : manifestState === "loading"}
+      aria-busy={loading}
       aria-labelledby="r-archive-title"
       onKeyDown={(event) => {
         enterTarget.current = event.key === "Enter" || event.key === " " ? event.target : null;
@@ -207,9 +325,7 @@ export function ReadingArchive({
       <header className="r-archive-heading r-section-heading">
         <div>
           <h2 id="r-archive-title">{t("往期简报", "Past editions")}</h2>
-          {manifestState === "ready" && (
-            <span>{t(`${issues.length} 期归档`, `${issues.length} edition${issues.length === 1 ? "" : "s"}`)}</span>
-          )}
+          {!term && count > 0 && manifestState === "ready" && <span>{countLabel(count)}</span>}
         </div>
         {months.length > 0 && (
           <label className="r-month">
@@ -230,25 +346,6 @@ export function ReadingArchive({
           </label>
         )}
       </header>
-      {manifestState !== "ready" && (
-        <p className="r-result-count" role="status">
-          {manifestState === "error" ? (
-            <>
-              {t(
-                "归档目录暂时无法读取，当前简报仍可阅读。",
-                "The archive list could not be loaded. You can still read this edition."
-              )}
-              {retryManifest && (
-                <button className="r-button" onClick={retryManifest}>
-                  {t("重试归档目录", "Retry archive list")}
-                </button>
-              )}
-            </>
-          ) : (
-            t("正在读取归档目录…", "Loading archive list…")
-          )}
-        </p>
-      )}
       <div className="r-search" role="search" aria-labelledby="r-archive-title">
         <MagnifyingGlass aria-hidden="true" />
         <input
@@ -259,25 +356,32 @@ export function ReadingArchive({
           enterKeyHint="search"
           autoCapitalize="none"
           spellCheck={false}
-          aria-label={t("搜索游戏、平台或事件", "Search games, platforms or events")}
-          placeholder={t("搜索游戏、平台或事件", "Search past stories")}
+          aria-label={t("搜索游戏、平台、事件、日期或期号", "Search by game, platform, event, date or issue number")}
+          placeholder={t("游戏、平台、日期或期号", "Game, date or issue no.")}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || draft !== null) return;
             if (event.key === "Escape" && query) {
               event.preventDefault();
               clearSearch();
-            } else if (event.key === "Enter" && term && results.length) {
+            } else if (event.key === "Enter" && term) {
               event.preventDefault();
-              const first = ref.current?.querySelector<HTMLAnchorElement>(".r-search-result");
-              first?.focus({ preventScroll: true });
-              first?.scrollIntoView?.({ block: "start", behavior: "instant" });
+              if (loading) {
+                pendingEnter.current = search;
+                if (searching) requestSearch();
+              } else if (failed) retry();
+              else if (count) focusRow(0);
+              else ref.current?.querySelector<HTMLButtonElement>(".r-archive-action")?.focus();
             }
           }}
-          onFocus={requestSearch}
-          onCompositionStart={(event) => setDraft(event.currentTarget.value)}
+          onBlur={() => {
+            pendingEnter.current = null;
+          }}
+          onCompositionStart={(event) => {
+            pendingEnter.current = null;
+            setDraft(event.currentTarget.value);
+          }}
           onCompositionEnd={(event) => commitQuery(event.currentTarget.value)}
           onChange={(event) => {
-            requestSearch();
             if (draft !== null || (event.nativeEvent as InputEvent).isComposing) setDraft(event.target.value);
             else commitQuery(event.target.value);
           }}
@@ -289,33 +393,14 @@ export function ReadingArchive({
         )}
       </div>
       <div id="r-archive-entries">
-        {term ? (
+        <p className="r-result-count" role="status">{message}</p>
+        {failed && (searching || retryManifest) && (
+          <button type="button" className="r-button r-archive-retry" onClick={retry}>
+            {searching ? t("重新加载", "Retry") : t("重试归档目录", "Retry archive list")}
+          </button>
+        )}
+        {searching ? (
           <div className="r-search-results">
-            <p className="r-result-count" role="status">
-              {searchError
-                ? t("搜索暂时不可用。", "Search is temporarily unavailable.")
-                : !searchIndex
-                  ? t("正在读取搜索索引…", "Loading search…")
-                  : !searchIndex.entries.length
-                    ? t("索引中暂无可用记录。", "No indexed stories are available.")
-                    : !results.length
-                      ? t("没有匹配的新闻。", "No matching stories.")
-                      : t(
-                          `找到 ${results.length} 条新闻`,
-                          `${results.length} matching ${results.length === 1 ? "story" : "stories"}`
-                        )}
-              {searchIndex && results.length > resultLimit && <span>{t(`已显示 ${resultLimit} 条`, `${resultLimit} shown`)}</span>}
-            </p>
-            {searchError && (
-              <button className="r-button" onClick={retrySearch}>
-                {t("重新加载", "Retry")}
-              </button>
-            )}
-            {searchIndex && !results.length && (
-              <button type="button" className="r-archive-action" onClick={clearSearch}>
-                {t("清空关键词，浏览往期", "Clear search and browse editions")}
-              </button>
-            )}
             {results.slice(0, resultLimit).map((item) => {
               const matched = matchingField(item, term, english);
               const uncertain = item.factStatus === "unconfirmed" || item.section === "rumors";
@@ -324,6 +409,7 @@ export function ReadingArchive({
                 <a
                   key={`${item.editionId}-${item.entryId}`}
                   className="r-search-result"
+                  aria-haspopup={onRead ? "dialog" : undefined}
                   onClick={savePosition}
                   href={readingHref(item.editionId, item.entryId, english)}
                 >
@@ -357,8 +443,8 @@ export function ReadingArchive({
             <div className="r-archive-list">
               {issues.slice(0, editionLimit).map((item) => (
                 <a
-                  href={readingHref(item.id, undefined, english)}
-                  onClick={savePosition}
+                  href={item.id === editionId ? "#content" : readingHref(item.id, undefined, english)}
+                  onClick={item.id === editionId ? undefined : savePosition}
                   className={item.id === editionId ? "is-current" : ""}
                   key={item.id}
                   aria-current={item.id === editionId ? "page" : undefined}
@@ -371,32 +457,29 @@ export function ReadingArchive({
                   <strong>
                     <Headline text={item.archiveTitle || t("本期简报", "Edition")} period />
                   </strong>
-                  <ArrowRight aria-hidden="true" />
+                  {item.id === editionId ? <ArrowUp aria-hidden="true" /> : <ArrowRight aria-hidden="true" />}
                 </a>
               ))}
             </div>
-            {manifestState === "ready" && !issues.length && (
-              <p className="r-result-count" role="status">
-                {month
-                  ? t("此月暂无可读简报，请选择其他月份。", "No editions available for this month. Choose a different month.")
-                  : t("暂无归档简报。", "No archived editions yet.")}
-              </p>
-            )}
             {more(issues.length, editionLimit, t("浏览更多期次", "More editions"))}
           </>
         )}
-        {month &&
-          (term ? Boolean(searchIndex?.entries.length) && !results.length : manifestState === "ready" && !issues.length) && (
-            <button
-              className="r-archive-action"
-              onClick={() => {
-                update({ month: "", editionLimit: initialEditions, resultLimit: pageSize });
-                input.current?.focus();
-              }}
-            >
-              {t("查看全部月份", "Show all months")}
-            </button>
-          )}
+        {(canBroaden || canReset) && (
+          <button
+            type="button"
+            className="r-archive-action"
+            onClick={() => {
+              nextRow.current = 0;
+              update({ month: "", query: canReset ? "" : query, editionLimit: initialEditions, resultLimit: pageSize });
+            }}
+          >
+            {canReset
+              ? t("浏览全部往期", "Browse all editions")
+              : term
+                ? t(`查看全部月份的 ${countLabel(allMonthsCount)}`, `See ${countLabel(allMonthsCount)} across all months`)
+                : t("查看全部月份", "Show all months")}
+          </button>
+        )}
       </div>
     </section>
   );

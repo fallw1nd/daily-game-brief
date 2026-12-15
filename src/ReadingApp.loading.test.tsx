@@ -33,6 +33,14 @@ const navigate = async (id: string) => {
   });
 };
 const callsTo = (suffix: string) => fetcher.mock.calls.filter(([url]) => String(url).endsWith(suffix));
+const enterQuery = async (value: string, composing = false) => {
+  const input = container.querySelector<HTMLInputElement>("#archive input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: composing }));
+  });
+  return input;
+};
 const button = (text: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent === text)!;
 
 beforeEach(() => {
@@ -132,6 +140,80 @@ describe("ReadingApp request recovery", () => {
     }
     expect(archive.scrollIntoView).toHaveBeenCalledTimes(2);
     expect(history.length).toBe(before);
+    expect(callsTo("search-index.json")).toHaveLength(0);
+    await enterQuery("Steam");
+    expect(callsTo("search-index.json")).toHaveLength(1);
+  });
+
+  it("uses just the catalogue for dates or issue numbers typed in an empty field", async () => {
+    await mount();
+    for (const value of ["2026.09.07", "#018", "第 18 期", "No. 18", "２０２６年９月７日"]) {
+      for (let i = 1; i <= value.length; i++) {
+        await enterQuery(value.slice(0, i));
+        await act(async () => vi.advanceTimersByTimeAsync(80));
+      }
+      await act(async () => vi.advanceTimersByTimeAsync(500));
+      expect(callsTo("search-index.json"), value).toHaveLength(0);
+      expect(new URL(location.href).searchParams.get("q")).toBe(value);
+      await enterQuery("");
+    }
+  });
+
+  it.each(["enter", "pause"])("looks up a numeric game title on %s", async action => {
+    await mount();
+    const field = await enterQuery("007");
+    expect(callsTo("search-index.json")).toHaveLength(0);
+    if (action === "enter") {
+      await act(async () => {
+        field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      });
+    } else {
+      await act(async () => vi.advanceTimersByTimeAsync(450));
+    }
+    expect(callsTo("search-index.json")).toHaveLength(1);
+    await enterQuery("007 First Light");
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(callsTo("search-index.json")).toHaveLength(1);
+  });
+
+  it.each(["", "2026-09-07"])("cancels a pending numeric search when the next lookup is '%s'", async value => {
+    const requests: AbortSignal[] = [];
+    const load = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation((input, init) => {
+      if (!String(input).endsWith("search-index.json")) return load(input, init);
+      requests.push(init!.signal!);
+      return new Promise<Response>(() => {});
+    });
+    await mount();
+    await enterQuery("2026");
+    await act(async () => vi.advanceTimersByTimeAsync(450));
+    expect(requests).toHaveLength(1);
+    expect(requests[0].aborted).toBe(false);
+    await enterQuery(value);
+    expect(requests[0].aborted).toBe(true);
+    await enterQuery("2");
+    expect(requests).toHaveLength(1);
+    await enterQuery("2026-09-07");
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(requests).toHaveLength(1);
+    await enterQuery("Steam");
+    expect(requests).toHaveLength(2);
+    await enterQuery("");
+    expect(requests[1].aborted).toBe(true);
+  });
+
+  it("waits for the IME before choosing catalogue or text search", async () => {
+    await mount();
+    const field = await enterQuery("di", true);
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(callsTo("search-index.json")).toHaveLength(0);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "第 18 期");
+      field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "第 18 期" }));
+    });
+    expect(new URL(location.href).searchParams.get("q")).toBe("第 18 期");
+    expect(callsTo("search-index.json")).toHaveLength(0);
+    await enterQuery("生化危机");
     expect(callsTo("search-index.json")).toHaveLength(1);
   });
 
@@ -325,7 +407,9 @@ describe("ReadingApp request recovery", () => {
     const chinese = new URL(container.querySelector<HTMLAnchorElement>(".r-controls a")!.href);
     expect(chinese.searchParams.get("edition")).toBe(oldEdition.id);
     expect(chinese.searchParams.has("lang")).toBe(false);
-    expect(container.querySelector(".r-pager")?.textContent).toContain(`Read the latest in Chinese · ${edition.date}`);
+    const latest = container.querySelector('.r-pager a[hreflang="zh-CN"]');
+    expect(latest?.textContent).toContain("Latest in Chinese");
+    expect(latest?.querySelector("time")?.dateTime).toBe(edition.date);
     expect(callsTo("locales/en/index.json")).toHaveLength(1);
     expect(callsTo("latest.json")).toHaveLength(0);
     expect(callsTo(`${edition.id}.json`)).toHaveLength(0);

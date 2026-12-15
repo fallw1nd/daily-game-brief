@@ -136,6 +136,7 @@ export function useOutlook({ enabled = true, reader = published, initialWeek }: 
 
   return {
     dates, end: end ?? null, status, story: story.data, retry: story.retry, select,
+    pinnedWeek: exists && week && week !== "latest" ? week : undefined,
     panel: current, toggle, review, source, openSource, close,
   };
 }

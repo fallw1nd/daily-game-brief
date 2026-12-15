@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createOutlookReader, type Outlook, type OutlookReader, type OutlookReview } from "../outlook";
 import { weeklyCatalog, type WeeklyIssue } from "../weekly/catalog";
 import { OutlookSection } from "./OutlookSection";
+import { useReaderPage } from "./useReaderPage";
 
 const files = import.meta.glob<WeeklyIssue>("../../weekly/editions/*.json", { import: "default" });
 const { readWeekly } = weeklyCatalog(files);
@@ -34,6 +35,34 @@ async function mount(reader: OutlookReader, english = false) {
 }
 
 describe("outlook inside the daily edition", () => {
+  it("announces only explicit valid week pins, keeping the selected week when another section is visited", async () => {
+    const onWeekChange = vi.fn();
+    const reader = archive();
+    const move = async (hash: string) =>
+      act(async () => {
+        history.replaceState(null, "", hash);
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      });
+    await act(async () => root.render(<OutlookSection english={false} reader={reader} onWeekChange={onWeekChange} />));
+    expect(onWeekChange.mock.calls).toEqual([[undefined]]);
+    await click('[aria-label="上一周"]');
+    await move("#archive");
+    expect(onWeekChange.mock.calls).toEqual([[undefined], [dates[1]]]);
+    await click('[aria-label="下一周"]');
+    expect(location.hash).toBe("#outlook-" + dates[0]);
+    expect(onWeekChange).toHaveBeenLastCalledWith(dates[0]);
+    await move("#outlook");
+    expect(onWeekChange).toHaveBeenLastCalledWith(undefined);
+    const select = document.querySelector("select")!;
+    await act(async () => {
+      select.value = dates[1];
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onWeekChange).toHaveBeenLastCalledWith(dates[1]);
+    await move("#outlook-2000-02-10");
+    expect(onWeekChange).toHaveBeenLastCalledWith(undefined);
+  });
+
   it("separates an empty catalogue from an unavailable permalink and keeps the current edition", async () => {
     await mount(createOutlookReader({ weeklyDates: [], readWeekly }));
     expect(node("#outlook").dataset.state).toBe("empty");
@@ -90,12 +119,100 @@ describe("outlook inside the daily edition", () => {
     expect(node("#o-sources").hidden).toBe(true);
     expect(node("#o-review").textContent).toContain("招聘");
     expect(node("#o-review [data-outcome]")).toBeNull();
+    expect(node("#o-review summary").textContent).toBe("后续来源");
+    expect(document.querySelectorAll("#o-review .o-citations")).toHaveLength(1);
     expect(node("#o-review .o-citations time").getAttribute("datetime")).toBe("2026-12-08");
     await click('[aria-label="上一周"]');
     expect(node(".o-copy h3").textContent).toContain("Silksong");
     expect(node("#o-review").hidden).toBe(true);
+    node("#o-review-toggle").focus();
     await click('[aria-controls="o-review"]');
     expect(node("#o-review article")).toBeNull();
+    expect(node("#o-review").hidden).toBe(true);
+    expect(node('.o-tools [role="status"]').textContent).toBe("暂无回看");
+    expect(node('button[aria-controls="o-review"]')).toBeNull();
+    expect(document.activeElement).toBe(node("#o-sources-toggle"));
+  });
+
+  it("keeps an already visible forecast's status, deadline and original without duplicating the claim or evidence", async () => {
+    const reader = archive();
+    const story = await reader.loadOutlook();
+    const main = story.prediction!;
+    await mount(reader);
+    await click("#o-review-toggle");
+    const article = node('#o-review a[href$="#' + main.id + '"]').closest("article")!;
+    expect(article.querySelector("strong")?.textContent).toBe("观察期内");
+    expect(article.querySelector("time:last-of-type[datetime*=T]")?.getAttribute("datetime")).toBe("2026-12-20T10:10:00+08:00");
+    expect(article.querySelector("details")).toBeNull();
+    expect(node(".o-issue").textContent?.split(main.claim)).toHaveLength(2);
+    await click("#o-sources-toggle");
+    expect(node("#o-sources").textContent).toContain(main.change);
+    for (const id of main.refs) expect(node('#o-sources [data-citation="' + id + '"]')).not.toBeNull();
+  });
+
+  it("restores old duplicate review bookmarks in the surviving sources list, with credit and filters", async () => {
+    const reader = archive();
+    const story = await reader.loadOutlook();
+    const id = story.lead.refs[0];
+    // The published reader adds images to secondary highlights at build time.
+    const image = { ...(await readWeekly(story.end)).image!, sourceUrl: story.sources[id].links[0].url, credit: "图像署名" };
+    vi.spyOn(reader, "loadOutlook").mockResolvedValue({ ...story, lead: { ...story.lead, image } });
+    history.replaceState(
+      { outlookCitation: { id, end: story.end, panel: "review", index: 2 } },
+      "",
+      "?edition=old&q=Steam&month=2026-11#outlook-" + story.end
+    );
+    await mount(reader);
+    expect(node("#o-sources").hidden).toBe(false);
+    expect(node("#o-review").hidden).toBe(true);
+    expect(node("#o-sources .o-citations button").textContent).toContain("图源");
+    expect(node(".o-credit a:not(.o-weekly-link)")).toBeNull();
+    expect(node("dialog").getAttribute("aria-label")).toBe(story.sources[id].headline);
+    expect(node("dialog .o-source-links a").textContent).toContain("图源 图像署名");
+    expect(node("dialog .o-source-links a").getAttribute("href")).toBe(image.sourceUrl);
+    const link = node("dialog .o-original");
+    expect(link.getAttribute("href")).toContain("&q=Steam&month=2026-11#" + id);
+    expect(link.getAttribute("target")).toBeNull();
+    expect(link.hasAttribute("aria-haspopup")).toBe(false);
+  });
+
+  it("hands a plain original-report link to the reader while preserving modified clicks and Back", async () => {
+    const reader = archive();
+    function Linked() {
+      const { openStory } = useReaderPage();
+      return <OutlookSection english={false} reader={reader} onOpenStory={openStory} />;
+    }
+    history.replaceState(null, "", "?edition=old#outlook-2026-12-06");
+    await act(async () => root.render(<Linked />));
+    await click("#o-sources-toggle");
+    await click("#o-sources .o-citations button");
+    const source = node("dialog");
+    const original = node("dialog .o-original") as HTMLAnchorElement;
+    expect(original.getAttribute("aria-haspopup")).toBe("dialog");
+    const url = location.href;
+    const before = history.length;
+    for (const options of [{ ctrlKey: true }, { metaKey: true }, { button: 1 }]) {
+      document.addEventListener("click", (event) => event.preventDefault(), { once: true });
+      await act(async () => {
+        original.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...options }));
+      });
+      expect(node("dialog")).toBe(source);
+      expect(location.href).toBe(url);
+    }
+    await click("dialog .o-original");
+    expect(node("dialog")).toBeNull();
+    expect(location.href).toBe(original.href);
+    expect(history.state.readingBackground.href).toBe(url);
+    expect(history.length).toBe(before + 1);
+    await act(async () => {
+      const back = new Promise((resolve) => window.addEventListener("popstate", resolve, { once: true }));
+      history.back();
+      await back;
+    });
+    expect(location.href).toBe(url);
+    expect(node("dialog").getAttribute("aria-label")).toBe(source.getAttribute("aria-label"));
+    expect(node("#o-sources").hidden).toBe(false);
+    expect(document.activeElement).toBe(node("dialog .r-sheet-close"));
   });
 
   it("renders a question once when a week has no forecast, and opens confirmed dates as evidence", async () => {
@@ -237,15 +354,21 @@ describe("outlook inside the daily edition", () => {
     expect(node("#o-review").hidden).toBe(false);
   });
 
-  it.each([[dates[0], ""], [dates[1], "#archive"]])("restores a %s source before scrolling from %s", async (end, hash) => {
+  it.each([
+    [dates[0], ""],
+    [dates[1], "#archive"],
+  ])("restores a %s source before scrolling from %s", async (end, hash) => {
     const reader = archive();
     const story = await reader.loadOutlook(end);
     const id = story.lead.refs[0];
     history.replaceState({ outlookCitation: { id, end, panel: "sources" } }, "", "?edition=old" + hash);
-    vi.stubGlobal("IntersectionObserver", class {
-      observe() {}
-      disconnect() {}
-    });
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    );
     await mount(reader);
     expect(node("dialog").getAttribute("aria-label")).toBe(story.sources[id].headline);
     expect(location.hash).toBe(hash);
@@ -284,7 +407,11 @@ describe("outlook inside the daily edition", () => {
     const story = await reader.loadOutlook();
     const ref = story.lead.refs[0];
     vi.spyOn(reader, "loadOutlook").mockResolvedValue({ ...story, schedule: [{ ref, title: "已公布事项", date: "2026-12-18" }] });
-    vi.spyOn(reader, "loadReview").mockResolvedValue({ end: story.end, results: [], followups: [], sources: {} });
+    const review = await reader.loadReview();
+    const [other] = review.results;
+    const sources = Object.fromEntries(other.forecast.refs.map((id) => [id, review.sources[id]]));
+    expect(sources).not.toHaveProperty(ref);
+    vi.spyOn(reader, "loadReview").mockResolvedValue({ end: story.end, results: [other], followups: [], sources });
     await mount(reader);
     await click("#o-review-toggle");
     await click(".o-schedule button");

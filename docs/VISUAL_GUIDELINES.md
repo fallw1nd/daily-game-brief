@@ -36,4 +36,8 @@ Keep one paper mark and a short translated status across the initial HTML, route
 
 ## Reader chrome
 
-Keep the date and issue number visible above the headlines. Use 内容, 日历, 风向 and 往期 for the four daily anchors. Keep search within direct reach on mobile. Place the complete directory and edition notes near the bottom, initially collapsed. The menu shortcut opens and focuses the directory.
+Keep the date and issue number visible above the headlines. Use 内容, 日历, 风向 and 往期 for the four daily anchors. Keep search within direct reach on mobile. The wide header has a contents link beside the issue number and a separate Topics link. At compact sizes a drawer takes over these links, language and appearance. Keep the four anchors and search outside the drawer. Render the directory on demand at `#edition-directory` and leave the edition notes at the foot of the page.
+
+Give each story a single headline link with a real issue and story destination. Keep source links and selectable summaries independent. Use the same reading order for the one-column and two-column layouts, the directory and keyboard paging. A single release calendar spans the same page width as the adjacent Outlook. A filter should always change what a reader can see. Keep evidence and attribution when combining identical links.
+
+Check [WCAG 2.2](https://www.w3.org/TR/WCAG22/) reflow, keyboard access, visible and unobscured focus, status messages, contrast and target size. The [ARIA combobox](https://www.w3.org/WAI/ARIA/apg/patterns/combobox/) guides topic selection. The active option stays mounted and composing text never commits a topic. Follow the [modal dialog pattern](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/) for the menu, directory, stories and citations. On dismissal, restore the opening row within the current viewport, including after rotation.

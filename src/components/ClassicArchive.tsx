@@ -37,6 +37,13 @@ export function ClassicArchive({
   const [expanded, setExpanded] = useState(false);
   const [limit, setLimit] = useState(pageSize);
   const [query, setQuery] = useState(() => initialQuery ?? new URLSearchParams(window.location.search).get("q") ?? "");
+  const [draft, setDraft] = useState<string | null>(null);
+  function commitQuery(value: string) {
+    if (value.trim()) requestSearch();
+    setDraft(null);
+    setQuery(value);
+    setLimit(pageSize);
+  }
   const term = query.trim();
   const results = useMemo(() => searchArchiveEntries(searchIndex?.entries ?? [], term), [searchIndex, term]);
   const counts = useMemo(() => {
@@ -80,13 +87,13 @@ export function ClassicArchive({
             <MagnifyingGlass aria-hidden="true" />
             <input
               type="search"
-              value={query}
+              value={draft ?? query}
               placeholder={t("输入新闻关键词", "Search the archive")}
-              onFocus={requestSearch}
+              onCompositionStart={(event) => setDraft(event.currentTarget.value)}
+              onCompositionEnd={(event) => commitQuery(event.currentTarget.value)}
               onChange={(event) => {
-                requestSearch();
-                setQuery(event.target.value);
-                setLimit(pageSize);
+                if (draft !== null || (event.nativeEvent as InputEvent).isComposing) setDraft(event.target.value);
+                else commitQuery(event.target.value);
               }}
             />
           </div>

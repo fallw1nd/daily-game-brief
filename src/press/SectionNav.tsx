@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { outlookDate } from "../outlook/location";
+import { ArrowLeft } from "@phosphor-icons/react";
+import { outlookDate, outlookHash } from "../outlook/location";
 import { catchupExitHref } from "../lib/catchup-location";
 import { fragment, primaryClick } from "../lib/reader-location";
 
@@ -14,6 +15,8 @@ interface Props {
   english: boolean;
   catchupOpen: boolean;
   search: string;
+  week?: string;
+  origin?: { href: string; story?: boolean };
   editionId: string;
   archiveOffset: RefObject<number | null>;
   onExit: (id: string) => void;
@@ -22,7 +25,17 @@ interface Props {
 
 // Keep scroll state local to the four links. Reading a new section should not
 // rerender the edition, reset the weekly reader or recalculate search results.
-export function SectionNav({ english, catchupOpen, search, editionId, archiveOffset, onExit, positionSection }: Props) {
+export function SectionNav({
+  english,
+  catchupOpen,
+  search,
+  editionId,
+  week,
+  origin,
+  archiveOffset,
+  onExit,
+  positionSection,
+}: Props) {
   const ref = useRef<HTMLElement>(null);
   const pendingAnchor = useRef<string | null>(null);
   const [active, setActive] = useState("content");
@@ -110,7 +123,10 @@ export function SectionNav({ english, catchupOpen, search, editionId, archiveOff
     const landed = () => {
       const id = pendingAnchor.current;
       pendingAnchor.current = null;
-      if (id && window.location.hash === "#" + id) positionSection(id);
+      if (!id || window.location.hash !== "#" + id) return;
+      const target = outlookDate(window.location.hash) !== null ? "outlook" : id;
+      if (target !== id) document.getElementById(target)?.focus({ preventScroll: true });
+      positionSection(target);
     };
     window.addEventListener("popstate", restore);
     window.addEventListener("hashchange", landed);
@@ -146,26 +162,48 @@ export function SectionNav({ english, catchupOpen, search, editionId, archiveOff
   }, [active, english, catchupOpen]);
 
   return (
-    <nav ref={ref} aria-label={english ? "Main navigation" : "主导航"}>
-      {tabs.map(([id, zh, en]) => (
-        <a
-          key={id}
-          href={catchupOpen ? catchupExitHref(search, id) : "#" + id}
-          onClick={(event) => {
-            if (!primaryClick(event)) return;
-            if (!catchupOpen) {
-              if (window.location.hash === "#" + id) positionSection(id);
-              else pendingAnchor.current = id;
-              return;
-            }
-            event.preventDefault();
-            onExit(id);
-          }}
-          aria-current={!catchupOpen && active === id ? "location" : undefined}
-        >
-          {english ? en : zh}
-        </a>
-      ))}
+    <nav ref={ref} aria-label={english ? "Main navigation" : "主导航"} data-topics={catchupOpen || undefined}>
+      {tabs.map(([id, zh, en]) => {
+        const target = id === "outlook" ? outlookHash(week).slice(1) : id;
+        const back = catchupOpen && id === "content";
+        const href = back && origin ? origin.href : catchupOpen ? catchupExitHref(search, target) : "#" + target;
+        return (
+          <a
+            key={id}
+            href={href}
+            className={back ? "cu-back" : undefined}
+            onClick={(event) => {
+              if (!primaryClick(event)) return;
+              if (catchupOpen) {
+                event.preventDefault();
+                onExit(back ? "return" : target);
+                return;
+              }
+              if (window.location.hash !== "#" + target) {
+                pendingAnchor.current = target;
+              } else {
+                document.getElementById(id)?.focus({ preventScroll: true });
+                positionSection(id);
+              }
+            }}
+            aria-current={!catchupOpen && active === id ? "location" : undefined}
+          >
+            {back ? (
+              <>
+                <ArrowLeft />
+                <span className="r-back-long">
+                  {origin?.story ? (english ? "Back to story" : "返回报道") : english ? "Back to daily brief" : "回到日报"}
+                </span>
+                <span className="r-back-short">{origin?.story ? (english ? "Story" : "报道") : english ? "Daily" : "日报"}</span>
+              </>
+            ) : english ? (
+              en
+            ) : (
+              zh
+            )}
+          </a>
+        );
+      })}
     </nav>
   );
 }

@@ -22,7 +22,7 @@ afterEach(async () => { await act(async () => root.unmount()); vi.restoreAllMock
 async function render(english = false, data = index) {
   await act(async () => root.render(
     <StrictMode>
-      <Catchup index={data} english={english} error={false} onRetry={() => {}} onClose={() => {}} />
+      <Catchup index={data} english={english} error={false} onRetry={() => {}} />
     </StrictMode>
   ));
   await act(async () => {
@@ -35,8 +35,9 @@ async function click(text: string) {
   await act(async () => button!.click());
 }
 async function choose(value: string) {
-  const select = document.querySelector("select")!;
-  await act(async () => { select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  const field = document.querySelector<HTMLInputElement>("#cu-topic-search")!;
+  await act(async () => field.focus());
+  await act(async () => document.querySelector<HTMLElement>(`[role="option"][data-topic="${value}"]`)!.click());
 }
 async function storage(value: string | null, key: string | null = pinnedTopicsKey, area = localStorage) {
   if (key === null) area.clear(); else if (value === null) area.removeItem(key); else area.setItem(key, value);
@@ -67,11 +68,11 @@ it("restores pins with current-language labels on remount, retaining canonical i
   expect(document.querySelector(".cu-pin-count")?.textContent).toBe("2");
   await choose("gta-online");
   await act(async () => document.querySelector<HTMLButtonElement>(".cu-pin-topic")!.click());
-  expect(document.querySelector("select")?.value).toBe("grand-theft-auto-vi");
+  expect(document.querySelector<HTMLInputElement>("#cu-topic-search")?.dataset.topic).toBe("grand-theft-auto-vi");
   expect(new URLSearchParams(window.location.search).get("cuDays")).toBe("all");
   expect(document.querySelectorAll(".cu-story")).toHaveLength(2);
   expect(document.querySelector(".cu-timeline")?.textContent).toContain("Rumor / unconfirmed");
-  expect(document.querySelector(".cu-story-links a")?.getAttribute("href")).toContain("#original-a");
+  expect(document.querySelector(".cu-story h3 a")?.getAttribute("href")).toContain("#original-a");
 });
 it("shares only the selected topic, never the private pin list", async () => {
   localStorage.setItem(pinnedTopicsKey, '["gta-online","grand-theft-auto-vi"]');
@@ -173,12 +174,12 @@ it.each([false, true])("keeps focus in the pin shelf after removing first, last 
 
 it("does not move focus during pin initialization or a cross-tab update", async () => {
   await render();
-  const select = document.querySelector("select")!;
-  select.focus();
+  const search = document.querySelector<HTMLInputElement>("#cu-topic-search")!;
+  await act(async () => search.focus());
   await storage('["gta-online"]');
-  expect(document.activeElement).toBe(select);
+  expect(document.activeElement).toBe(search);
   await storage(null);
-  expect(document.activeElement).toBe(select);
+  expect(document.activeElement).toBe(search);
 });
 
 it("never overwrites unreadable browser pins, then merges pending choices after recovery", async () => {
@@ -247,4 +248,23 @@ it("keeps temporary pins across an in-page return and clears the draft after a s
   await render();
   expect(document.querySelector(".cu-pin-topic")).toBeNull();
   expect(document.querySelector(".cu-pins-warning")).toBeNull();
+});
+
+it("offers a single removal action and keeps the page when the current pin is pressed", async () => {
+  const original = "?catchup=1&cuDays=all&cuTopic=gta-6&cuLimit=24";
+  window.history.replaceState({ readerOrigin: "archive" }, "", original);
+  await render();
+  const pin = document.querySelector<HTMLButtonElement>(".cu-pins-heading button")!;
+  pin.focus();
+  await click("设为常看主题");
+  const remove = document.querySelector<HTMLButtonElement>(".cu-pin-remove")!;
+  expect(document.activeElement).toBe(remove);
+  expect(remove.textContent).toBe("取消常看");
+  expect(document.querySelector(".cu-pins-heading button")).toBeNull();
+  const active = document.querySelector<HTMLButtonElement>(".cu-pin-topic")!;
+  await act(async () => active.click());
+  expect(window.location.search).toBe(original);
+  expect(window.history.state.readerOrigin).toBe("archive");
+  await act(async () => remove.click());
+  expect(document.activeElement).toBe(document.querySelector(".cu-pins-heading button"));
 });

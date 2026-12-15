@@ -61,6 +61,28 @@ export function ClassicTopbar({ edition, period, english = false, theme, accent,
   const dark = theme === "dark";
   const action = dark ? t("切换到日间模式", "Switch to light mode") : t("切换到夜间模式", "Switch to dark mode");
 
+  // Follow the actual CSS layout, including zoom. Move focus only when its
+  // current owner disappears, and don't reopen an old menu on rotation.
+  useEffect(() => {
+    const toggle = menu.current;
+    const links = navigation.current;
+    if (!toggle || !links || typeof ResizeObserver === "undefined") return;
+    const header = toggle.closest("header")!;
+    const observer = new ResizeObserver(() => {
+      // Larger text can give the issue number its own row above the directory.
+      header.parentElement?.style.setProperty("--classic-header-height", header.offsetHeight + "px");
+      if (!toggle.offsetWidth) {
+        setOpen((value) => (value === "menu" ? null : value));
+        if (document.activeElement === toggle) links.querySelector("a")?.focus({ preventScroll: true });
+      } else if (!links.offsetWidth && links.contains(document.activeElement)) {
+        toggle.focus({ preventScroll: true });
+      }
+    });
+    observer.observe(header);
+    observer.observe(toggle);
+    return () => observer.disconnect();
+  }, []);
+
   useEffect(() => {
     if (!open) return;
     const outside = (event: Event) => {
