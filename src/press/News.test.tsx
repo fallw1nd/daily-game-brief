@@ -110,6 +110,105 @@ describe("daily headlines and evidence", () => {
     }
   });
 
+  it("defers a hidden edition's eager cover, retaining the issue and its headline link", async () => {
+    const lead = (loading: "hidden" | "eager") => <Lead edition={edition} entry={first} english={false} open={vi.fn()} loading={loading} />;
+    await mount(lead("hidden"));
+    expect(node("img")).toBeNull();
+    expect(node(".r-lead-link").textContent).toBe(edition.archiveTitle);
+    await mount(lead("eager"));
+    const image = node<HTMLImageElement>(".r-lead-image img");
+    expect(image.getAttribute("loading")).toBe("eager");
+    expect(image.src.endsWith(first.images![0].url)).toBe(true);
+    expect(image.alt).toBe(first.images![0].alt);
+  });
+
+  it("separates the report's status from its verification, next to the source and before sharing", async () => {
+    await mount(<Reader />);
+    const story = node(".r-story-detail");
+    expect(node(".r-kicker .r-report-status").textContent).toBe("媒体转述官方");
+    expect(story.textContent?.match(/媒体转述官方/g)).toHaveLength(1);
+    expect(node(".r-source-line").nextElementSibling).toBe(node(".r-evidence"));
+    expect(node(".r-evidence").nextElementSibling).toBe(node(".r-story-actions"));
+    expect(node(".r-evidence-panel").textContent).toContain(first.verification);
+    expect(node(".r-evidence-panel").textContent).toContain(first.timeNote);
+  });
+
+  it("keeps the unconfirmed qualifier ahead of attribution for a rumor relayed by the press", async () => {
+    await mount(<Reader entries={[{ ...first, section: "rumors", fact_status: "media_relay_official" }]} />);
+    expect(node(".r-kicker .r-report-status")).toBeNull();
+    expect(node(".r-kicker .r-warning").textContent).toContain("未经证实");
+    expect(node(".r-signals").textContent).toContain("媒体转述官方");
+  });
+
+  it("reverses a photo resize without leaving a stale animation, and respects reduced motion", async () => {
+    await mount(<Reader />);
+    const photo = node<HTMLDivElement>(".r-story-photo");
+    node(".r-sheet-body").getBoundingClientRect = () => new DOMRect(0, 50, 390, 640);
+    const cancel = vi.fn();
+    const animate = vi.fn(() => ({ cancel }));
+    Object.assign(photo, {
+      animate,
+      getBoundingClientRect: () => photo.dataset.large ? new DOMRect(20, 120, 350, 197) : new DOMRect(230, 127, 140, 79),
+    });
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    await click(".r-story-photo button");
+    expect(animate).toHaveBeenCalledOnce();
+    await click(".r-story-photo button");
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(animate).toHaveBeenCalledTimes(2);
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    await click(".r-story-photo button");
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(animate).toHaveBeenCalledTimes(2);
+    expect(photo.dataset.large).toBe("true");
+  });
+
+  it("resizes the illustration in place and resets it when paging, with no control for a text-only story", async () => {
+    await mount(<Reader entries={[first, second, { ...edition.entries[1], images: [] }]} />);
+    const toggle = node(".r-story-photo button");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    toggle.focus();
+    await click(".r-story-photo button");
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(node<HTMLImageElement>(".r-story-photo img").src.endsWith(first.images![0].url)).toBe(true);
+    expect(node(".r-summary").textContent).toBe(first.summary);
+    await key("ArrowRight");
+    expect(node(".r-story-photo button").getAttribute("aria-expanded")).toBe("false");
+    await key("ArrowRight");
+    expect(node(".r-story-photo")).toBeNull();
+    expect(node(".r-evidence-panel")).not.toBeNull();
+  });
+
+  it("reveals clipped evidence in the sheet and keeps the disclosure reachable on small screens", async () => {
+    await mount(<Reader />);
+    const body = node(".r-sheet-body");
+    const summary = node("summary");
+    const details = node<HTMLDetailsElement>("details");
+    const scrollBy = vi.fn();
+    body.scrollBy = scrollBy;
+    body.getBoundingClientRect = () => new DOMRect(0, 50, 350, 440);
+    summary.focus();
+    async function toggle(top: number, height: number, open = true) {
+      details.getBoundingClientRect = () => new DOMRect(0, top, 350, height);
+      await act(async () => {
+        details.open = open;
+        details.dispatchEvent(new Event("toggle"));
+      });
+    }
+    await toggle(310, 160);
+    expect(scrollBy).not.toHaveBeenCalled();
+    await toggle(380, 245);
+    expect(scrollBy).toHaveBeenLastCalledWith({ top: 143, behavior: "instant" });
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    await toggle(180, 740);
+    expect(scrollBy).toHaveBeenLastCalledWith({ top: 122, behavior: "smooth" });
+    scrollBy.mockClear();
+    await toggle(320, 600, false);
+    expect(scrollBy).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(summary);
+  });
+
   it("keeps editorial tracking distinct from related reporting, including single-story topics", async () => {
     const single = { ...edition.entries[1], tracking: true };
     await mount(
@@ -189,6 +288,17 @@ describe("daily headlines and evidence", () => {
     expect(node(".r-evidence li bdi").textContent).toBe("Xbox Wire");
     const urls = Array.from(document.querySelectorAll<HTMLAnchorElement>('dialog a[target="_blank"]'), (el) => el.href);
     expect(urls.sort()).toEqual(entry.sources.map((source) => source.url).sort());
+  });
+
+  it.each([false, true])("credits a matching photo and report once, retaining both evidence roles (English %s)", async (english) => {
+    await mount(<Reader entries={[first]} english={english} />);
+    await click(".r-evidence summary");
+    const source = node<HTMLAnchorElement>(".r-source-line .r-source");
+    expect(source.href).toBe(first.sources[0].url);
+    expect(source.textContent).toBe(first.images![0].credit);
+    expect(node(".r-credit-type").textContent).toBe(english ? "Secondary source · Image" : "补充来源 · 图源");
+    expect(node(".r-evidence ul")).toBeNull();
+    expect(document.querySelectorAll('dialog a[target="_blank"]')).toHaveLength(1);
   });
 
   it("keeps a single usable shortcut for the story, evidence and matching photo, with separate credits", async () => {
@@ -467,6 +577,22 @@ describe("story reader", () => {
     expect(node(".r-photo-error")).not.toBeNull();
     await mount(<Photo asset={asset} english={false} />);
     expect(node<HTMLImageElement>("img").src.endsWith(asset.url)).toBe(true);
+  });
+
+  it("discards both responsive attributes before retrying a failed cover variant", async () => {
+    const asset = first.images![0];
+    const sources = { srcSet: "small.webp 840w, original.jpg 1280w", sizes: "91vw" };
+    await mount(<Photo asset={asset} lead sources={sources} english={false} />);
+    const image = node<HTMLImageElement>("img");
+    expect(image.srcset).toBe(sources.srcSet);
+    expect(image.sizes).toBe(sources.sizes);
+    Object.defineProperty(image, "currentSrc", { value: "https://reader.invalid/small.webp" });
+    await act(async () => { image.dispatchEvent(new Event("error")); });
+    expect(image.hasAttribute("srcset")).toBe(false);
+    expect(image.hasAttribute("sizes")).toBe(false);
+    expect(image.src.endsWith(asset.url)).toBe(true);
+    await act(async () => { image.dispatchEvent(new Event("error")); });
+    expect(node(".r-photo-error")).not.toBeNull();
   });
 
   it("resets both failed and loaded photos when an offline source replaces the same asset", async () => {

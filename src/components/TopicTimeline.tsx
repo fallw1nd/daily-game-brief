@@ -4,6 +4,7 @@ import { ArrowLeftIcon as ArrowLeft } from "@phosphor-icons/react/ArrowLeft";
 import { ArrowUpRightIcon as ArrowUpRight } from "@phosphor-icons/react/ArrowUpRight";
 import { CaretDownIcon as CaretDown } from "@phosphor-icons/react/CaretDown";
 import { CaretRightIcon as CaretRight } from "@phosphor-icons/react/CaretRight";
+import { CheckIcon as Check } from "@phosphor-icons/react/Check";
 import { LinkIcon as Link } from "@phosphor-icons/react/Link";
 import { SortAscendingIcon as SortAscending } from "@phosphor-icons/react/SortAscending";
 import { SortDescendingIcon as SortDescending } from "@phosphor-icons/react/SortDescending";
@@ -20,6 +21,7 @@ import {
   topicLabel,
   validCatchupDate,
 } from "../lib/catchup";
+import { listHeadline } from "../press/typography";
 import { readingHref, readingStatus } from "../lib/reading";
 import { primaryClick } from "../lib/reader-location";
 import {
@@ -59,6 +61,9 @@ export default function TopicTimeline({
   const fromList = Boolean(topic && position?.returnToList);
   const range = catchupLocationRange(location, earliest, latest);
   const { start, end } = range;
+  // A shared preset is a snapshot. Once coverage moves on, expose its actual
+  // dates and leave the live presets available to request today's window.
+  const activeDays = end !== latest || (days === "all" && start !== earliest) ? "custom" : days;
   const validStart = validCatchupDate(start);
   const validEnd = validCatchupDate(end);
   const reversed = validStart && validEnd && start > end;
@@ -88,6 +93,7 @@ export default function TopicTimeline({
   }, [results]);
   const remaining = results.length - limit;
   const [shareStatus, setShareStatus] = useState<"" | "copied" | "manual">("");
+  const copied = shareStatus === "copied";
   const [shareUrl, setShareUrl] = useState("");
   const copyAttempt = useRef(0);
   const manual = useRef<HTMLInputElement>(null);
@@ -190,15 +196,23 @@ export default function TopicTimeline({
       }
     }
   }
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setShareStatus(""), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
   useLayoutEffect(() => {
     if (shareUrl && document.activeElement?.closest(".cu-share")) manual.current?.focus();
   }, [shareUrl]);
 
   function chooseDays(value: CatchupDays) {
+    if (value === activeDays) return;
     const next = { ...location, days: value, start: "", end: "", limit: catchupPageSize };
     const dates = value === "custom" ? range : catchupLocationRange(next, earliest, latest);
-    if (value === days && dates.start === start && dates.end === end) return;
     updateLocation({ ...next, ...dates });
+  }
+  function editDate(bound: "start" | "end", value: string) {
+    updateLocation({ ...location, ...range, days: "custom", [bound]: value, limit: catchupPageSize });
   }
   function chooseTopic(value: string) {
     if (!value && fromList) {
@@ -259,7 +273,7 @@ export default function TopicTimeline({
             <legend className="cu-date-heading">{t("时间范围", "Dates")}</legend>
             <div className="cu-presets">
               {([7, 30, "all", "custom"] as const).map((value) => (
-                <button key={value} aria-pressed={days === value} onClick={() => chooseDays(value)}>
+                <button key={value} aria-pressed={activeDays === value} onClick={() => chooseDays(value)}>
                   {value === "custom"
                     ? t("自定义", "Custom")
                     : value === "all"
@@ -268,7 +282,7 @@ export default function TopicTimeline({
                 </button>
               ))}
             </div>
-            {days === "custom" && (
+            {activeDays === "custom" && (
               <div className="cu-dates">
                 <label>
                   {t("开始", "From")}
@@ -277,7 +291,7 @@ export default function TopicTimeline({
                     value={validStart ? start : ""}
                     aria-invalid={!validStart || reversed}
                     aria-describedby={!validStart || reversed ? "cu-range" : undefined}
-                    onChange={(event) => updateLocation({ ...location, start: event.target.value, limit: catchupPageSize })}
+                    onChange={(event) => editDate("start", event.target.value)}
                   />
                 </label>
                 <label>
@@ -287,7 +301,7 @@ export default function TopicTimeline({
                     value={validEnd ? end : ""}
                     aria-invalid={!validEnd || reversed}
                     aria-describedby={!validEnd || reversed ? "cu-range" : undefined}
-                    onChange={(event) => updateLocation({ ...location, end: event.target.value, limit: catchupPageSize })}
+                    onChange={(event) => editDate("end", event.target.value)}
                   />
                 </label>
               </div>
@@ -352,7 +366,7 @@ export default function TopicTimeline({
               english={english}
               onChoose={chooseTopic}
             />
-            {results.length > 1 && (
+            {editions > 1 && (
               <button
                 className="cu-text-button cu-sort"
                 aria-label={t(`时间排序，${orderLabel}`, `Sort by date, ${orderLabel}`)}
@@ -366,11 +380,14 @@ export default function TopicTimeline({
             )}
             <div className="cu-share">
               <button className="cu-text-button" disabled={!valid} onClick={() => void copyLink()}>
-                <Link aria-hidden="true" />
-                {t("复制链接", "Copy link")}
+                {copied ? <Check aria-hidden="true" /> : <Link aria-hidden="true" />}
+                <span className="r-copy-caption">
+                  <span aria-hidden={copied}>{t("复制链接", "Copy link")}</span>
+                  {copied && <span>{t("已复制", "Copied")}</span>}
+                </span>
               </button>
-              <span role="status">
-                {shareStatus === "copied"
+              <span role="status" className={copied ? "r-sr-only" : undefined}>
+                {copied
                   ? t("链接已复制", "Link copied")
                   : shareStatus === "manual"
                     ? t("请复制下方链接", "Copy the link below")
@@ -402,6 +419,7 @@ export default function TopicTimeline({
             </div>
           )}
           {results.slice(0, limit).map((item) => {
+            const headline = listHeadline(item, english, item.editionId);
             const rumor = isRumor(item);
             const key = topicKey(item);
             const linkLabel = onRead ? t("报道与来源", "Story & sources") : t("原期与来源", "Original edition & sources");
@@ -413,7 +431,7 @@ export default function TopicTimeline({
                 </div>
                 <div className="cu-story-meta">
                   {!topic && key && <button onClick={(event) => openTopic(event, key)}>{topicLabel(item, english)}</button>}
-                  {!english && item.titleStatus === "provisional_translation" && !item.headline.includes("暂译") && (
+                  {!english && item.titleStatus === "provisional_translation" && !headline.includes("暂译") && (
                     <span className="cu-rumor">暂译（非官方）</span>
                   )}
                   <span className={rumor ? "cu-rumor" : undefined}>
@@ -425,11 +443,11 @@ export default function TopicTimeline({
                   <h3>
                     <a
                       href={readingHref(item.editionId, item.entryId, english)}
-                      aria-label={item.headline + " · " + linkLabel}
+                      aria-label={headline + " · " + linkLabel}
                       aria-haspopup={onRead ? "dialog" : undefined}
                       onClick={savePosition}
                     >
-                      <span>{item.headline}</span>
+                      <span>{headline}</span>
                       {onRead ? <CaretRight aria-hidden="true" /> : <ArrowUpRight aria-hidden="true" />}
                     </a>
                   </h3>

@@ -224,4 +224,24 @@ describe("brief integrity", () => {
     expect(searchArchiveEntries(results, "switch")).toEqual(results);
     expect(searchArchiveEntries(results, "New Title")).toEqual(results);
   });
+
+  it("accepts numbered platforms and known topic spellings without bridging words or guessing game identities", () => {
+    const item = {
+      editionId: "2026-08-21-am", issueNumber: 1, date: "2026-08-21", period: "am", entryId: "story-1",
+      titleEn: "Grand Theft Auto VI", titleKey: "grand-theft-auto-vi", headline: "开发者访谈",
+      summary: "发布时间确认。", platforms: ["Nintendo Switch 2", "PS5"], region: "全球", factStatus: "official",
+    } as const;
+    const gta = { ...item, platforms: [...item.platforms] };
+    const older = { ...gta, titleKey: "gta-6", titleEn: "GTA6" };
+    const other = { ...gta, titleEn: "GTA Online", titleKey: "gta-online", platforms: ["Switch 20", "PS", "5"] };
+    const entries = [gta, older, other];
+    for (const term of ["Ｓｗｉｔｃｈ２", "Nintendo Switch2", "PS 5", "GTA6", "GTA 6", "gta-6", "GTA VI", "gtavi"]) {
+      expect(searchArchiveEntries(entries, term), term).toEqual([gta, older]);
+    }
+    expect(searchArchiveEntries(entries, "GrandTheftAuto")).toEqual([]);
+    expect(searchArchiveEntries(entries, "GTA5")).toEqual([]);
+    expect(searchArchiveEntries(entries, "GTA V")).toEqual([]);
+    expect(searchArchiveEntries([{ ...gta, titleKey: "another-game-vi" }], "AG VI")).toEqual([]);
+    expect(searchArchiveEntries(entries, "gta-online")).toEqual([]);
+  });
 });

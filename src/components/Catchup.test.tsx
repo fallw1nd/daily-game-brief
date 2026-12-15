@@ -101,6 +101,29 @@ it('counts topics within the selected dates and shows unknown linked topics hone
   expect(document.querySelectorAll('.cu-story')).toHaveLength(0);
 });
 
+it.each([false, true])("ranks topics by matches in the current window, keeping older topics searchable (English=%s)", async english => {
+  const entries = [
+    ...Array.from({ length: 3 }, (_, i) => ({ ...index.entries[0], entryId: `old-${i}` })),
+    index.entries[1],
+    index.entries[3],
+    { ...index.entries[5], titleKey: "c", titleZhCn: "游戏丙", titleEn: "Game C" },
+  ];
+  await render({ english, index: { ...index, entries } });
+  await browse();
+  const keys = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')].map((option) => option.dataset.topic);
+  expect(keys()).toEqual(["a", "c", "b"]);
+  await fillTopic("Company B");
+  expect(keys()).toEqual(["b"]);
+  expect(option("b")?.querySelector("small")?.textContent).toMatch(/^0/);
+  await key("Enter");
+  expect(document.querySelectorAll(".cu-story")).toHaveLength(0);
+  await click(english ? "View all 3" : "查看全部 3 条");
+  expect(document.querySelectorAll(".cu-story")).toHaveLength(3);
+  await browse();
+  expect(keys()).toEqual(["b", "a", "c"]);
+  expect(option("b")?.getAttribute("aria-current")).toBe("true");
+});
+
 it('copies a stable date range and provides a selectable fallback if clipboard is unavailable', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
@@ -111,11 +134,29 @@ it('copies a stable date range and provides a selectable fallback if clipboard i
   expect(url.searchParams.get('cuTo')).toBe('2026-10-19');
   expect(document.querySelector('.cu-share [role=status]')?.textContent).toContain('链接已复制');
   writeText.mockRejectedValue(new Error('Clipboard blocked'));
-  await click('复制链接');
+  await act(async () => document.querySelector<HTMLButtonElement>('.cu-share button')!.click());
   expect(document.querySelector<HTMLInputElement>('.cu-share input')?.value).toBe(url.href);
   await click('近 30 天');
   expect(document.querySelector('.cu-share input')).toBeNull();
   expect(document.querySelector('.cu-share [role=status]')?.textContent).toBe('');
+});
+
+it("acknowledges a copy inside the button, then restores the original caption", async () => {
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn().mockResolvedValue(undefined) } });
+  await render();
+  vi.useFakeTimers();
+  try {
+    await click("复制链接");
+    const button = document.querySelector<HTMLButtonElement>(".cu-share button")!;
+    const status = document.querySelector(".cu-share [role=status]")!;
+    expect(button.querySelector('.r-copy-caption [aria-hidden="true"] + span')?.textContent).toBe("已复制");
+    expect(status.classList.contains("r-sr-only")).toBe(true);
+    await act(async () => { vi.advanceTimersByTime(1800); });
+    expect(button.textContent).toBe("复制链接");
+    expect(status.textContent).toBe("");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('does not announce a stale clipboard response after the filters change', async () => {
@@ -345,6 +386,7 @@ it("preserves the source grade alongside a rumor label when the article belongs 
   expect(document.getElementById("cu-coverage-title")).not.toBeNull();
   await render({ index: { ...index, entries: [report, { ...index.entries[2], editionId: report.editionId }] } });
   expect(document.querySelector(".cu-range")?.textContent).toContain("2 条记录");
+  expect(document.querySelector(".cu-sort")).toBeNull();
   expect(document.querySelector(".cu-note")?.textContent).toContain("来源期数1");
   expect(document.querySelector(".cu-note")?.textContent).toContain("传闻 / 未证实1");
 });
@@ -386,8 +428,37 @@ it("retains pagination on an unchanged filter and refreshes a dated preset", asy
     window.dispatchEvent(new PopStateEvent("popstate"));
   });
   expect(document.querySelectorAll(".cu-story")).toHaveLength(1);
+  expect(document.querySelector('.cu-presets [aria-pressed="true"]')?.textContent).toBe("自定义");
+  expect([...document.querySelectorAll<HTMLInputElement>(".cu-dates input")].map(input => input.value))
+    .toEqual(["2026-09-15", "2026-09-21"]);
   await click("近 7 天");
   expect(document.querySelector(".cu-range")?.textContent).toContain("2026-10-13 — 2026-10-19");
+  expect(document.querySelectorAll(".cu-story")).toHaveLength(12);
+  expect(document.querySelector(".cu-dates")).toBeNull();
+});
+
+it.each(["7", "30", "all"])("shows a shared %s snapshot as editable dates while keeping both bounds and the link stable", async days => {
+  const original = `?catchup=1&cuDays=${days}&cuTo=2026-10-18&cuOrder=latest&cuLimit=24`;
+  window.history.replaceState(null, "", original);
+  await render({ english: true });
+  expect(document.querySelector('.cu-presets [aria-pressed="true"]')?.textContent).toBe("Custom");
+  const [start, end] = document.querySelectorAll<HTMLInputElement>(".cu-dates input");
+  const from = days === "7" ? "2026-10-12" : days === "30" ? "2026-09-19" : "2026-09-21";
+  expect([start.value, end.value]).toEqual([from, "2026-10-18"]);
+  expect(window.location.search).toBe(original);
+  const copy = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: copy } });
+  await click("Copy link");
+  const pinned = new URL(copy.mock.calls[0][0]).searchParams;
+  expect([pinned.get("cuFrom"), pinned.get("cuTo")]).toEqual([from, "2026-10-18"]);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(end, "2026-10-19");
+    end.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const edited = new URLSearchParams(window.location.search);
+  expect([edited.get("cuDays"), edited.get("cuFrom"), edited.get("cuTo")]).toEqual(["custom", from, "2026-10-19"]);
+  expect(edited.get("cuOrder")).toBe("latest");
+  expect(edited.has("cuLimit")).toBe(false);
   expect(document.querySelectorAll(".cu-story")).toHaveLength(12);
 });
 

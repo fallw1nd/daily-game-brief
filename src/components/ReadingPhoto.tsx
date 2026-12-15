@@ -12,6 +12,7 @@ type PhotoProps = {
   english: boolean;
   preview?: boolean;
   thumbnail?: string;
+  sources?: { srcSet: string; sizes: string };
 };
 
 export function Photo({ asset, localSource, thumbnail, ...options }: PhotoProps) {
@@ -30,6 +31,7 @@ function PhotoRequest({
   english,
   preview,
   thumbnail,
+  sources,
 }: Omit<PhotoProps, "localSource"> & { asset: ImageAsset; src: string }) {
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [fallback, setFallback] = useState(false);
@@ -53,6 +55,8 @@ function PhotoRequest({
     <figure className={`r-photo${cover ? " r-photo--cover" : ""}`}>
       <span className="r-photo-frame" style={{ "--r-photo-aspect": `${width} / ${height}` } as CSSProperties}>
         <img
+          sizes={fallback ? undefined : sources?.sizes}
+          srcSet={fallback ? undefined : sources?.srcSet}
           src={imageUrl}
           alt={asset.alt}
           width={width}
@@ -62,7 +66,11 @@ function PhotoRequest({
           loading={lead ? "eager" : "lazy"}
           fetchPriority={lead ? "high" : "auto"}
           onLoad={() => setState("ready")}
-          onError={() => (imageUrl === src ? setState("error") : setFallback(true))}
+          onError={({ currentTarget }) => {
+            const failedVariant = sources && !fallback && currentTarget.currentSrc !== currentTarget.src;
+            if (imageUrl !== src || failedVariant) setFallback(true);
+            else setState("error");
+          }}
         />
       </span>
       {!cover && !preview && (

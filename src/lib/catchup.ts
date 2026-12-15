@@ -129,6 +129,41 @@ export function catchupCounts(entries: readonly BriefSearchEntry[]) {
   return counts;
 }
 
+// For a Roman suffix, require BOTH a reviewed numeric alias and the same
+// suffix in the canonical key. Never infer an identity from initials alone.
+function reviewedNumberedTopic(term: string, key?: string) {
+  let suffix = "";
+  if (!key) {
+    const roman = /^([a-z]{2,}?)[ -]?([ivx]{1,4})$/.exec(term);
+    if (!roman) return;
+    const number = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"].indexOf(roman[2]) + 1;
+    if (!number) return;
+    key = roman[1] + "-" + number;
+    suffix = "-" + roman[2];
+  }
+  const topic = resolveCatchupTopic(key);
+  if (topic !== key && topic.endsWith(suffix)) return topic;
+}
+
+// A missing space before a model number is common on mobile. Only allow
+// this variation for a complete numbered name, never by collapsing unrelated
+// words or fields. Return the spelling that actually occurs for highlighting.
+export function searchKeyword(term: string) {
+  const name = /^([a-z]{2,}(?: [a-z]+)*)([ -]?)(\d{1,4})$/.exec(term);
+  const alternate = name && name[2] !== "-" ? name[1] + (name[2] ? "" : " ") + name[3] : "";
+  return {
+    spelling(text: string) {
+      if (text.includes(term)) return term;
+      if (!alternate) return;
+      // Do not extend "Switch2" to "Switch 20" or "PS 5" to "FPS5".
+      for (let i = text.indexOf(alternate); i !== -1; i = text.indexOf(alternate, i + 1)) {
+        if (!/[a-z0-9]/.test(text.charAt(i - 1) + text.charAt(i + alternate.length))) return alternate;
+      }
+    },
+    topic: reviewedNumberedTopic(term, name ? name[1] + "-" + name[3] : undefined),
+  };
+}
+
 function normalizedName(value: string) {
   return value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
 }
@@ -137,13 +172,15 @@ function normalizedName(value: string) {
 export function createTopicFinder(entries: readonly BriefSearchEntry[]) {
   const fields = entries.map(entry => ({
     key: topicKey(entry),
-    names: normalizedName([entry.titleZhCn, entry.titleEn, entry.titleKey].filter(Boolean).join(" ")),
+    names: normalizedName([entry.titleZhCn, entry.titleEn, entry.titleKey].filter(Boolean).join("\0")),
   }));
   return (query: string) => {
-    const words = normalizedName(query).split(" ").filter(Boolean);
+    const term = normalizedName(query);
+    const words = term.split(" ").filter(Boolean);
+    const { topic, spelling } = searchKeyword(term);
     const matches = new Set<string>();
     for (const { key, names } of fields) {
-      if (key && words.every(word => names.includes(word))) matches.add(key);
+      if (key && (key === topic || words.every(word => names.includes(word)) || spelling(names))) matches.add(key);
     }
     return matches;
   };

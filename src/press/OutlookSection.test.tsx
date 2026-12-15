@@ -34,6 +34,11 @@ async function mount(reader: OutlookReader, english = false) {
   await act(async () => root.render(<OutlookSection english={english} reader={reader} />));
 }
 
+function Linked({ reader }: { reader: OutlookReader }) {
+  const { openStory } = useReaderPage();
+  return <OutlookSection english={false} reader={reader} onOpenStory={openStory} />;
+}
+
 describe("outlook inside the daily edition", () => {
   it("announces only explicit valid week pins, keeping the selected week when another section is visited", async () => {
     const onWeekChange = vi.fn();
@@ -176,18 +181,19 @@ describe("outlook inside the daily edition", () => {
     expect(link.hasAttribute("aria-haspopup")).toBe(false);
   });
 
-  it("hands a plain original-report link to the reader while preserving modified clicks and Back", async () => {
+  it("opens the original report in one step without intercepting modified clicks, then restores the citation", async () => {
     const reader = archive();
-    function Linked() {
-      const { openStory } = useReaderPage();
-      return <OutlookSection english={false} reader={reader} onOpenStory={openStory} />;
-    }
     history.replaceState(null, "", "?edition=old#outlook-2026-12-06");
-    await act(async () => root.render(<Linked />));
+    await act(async () => root.render(<Linked reader={reader} />));
     await click("#o-sources-toggle");
-    await click("#o-sources .o-citations button");
-    const source = node("dialog");
-    const original = node("dialog .o-original") as HTMLAnchorElement;
+    const original = node("#o-sources .o-report") as HTMLAnchorElement;
+    const row = (await reader.loadOutlook("2026-12-06")).sources[original.dataset.citation!];
+    expect(original.getAttribute("href")).toBe(row.href);
+    expect(node("#o-sources .o-attribution a").getAttribute("href")).toBe(row.links[0].url);
+    if (row.excerpt && !row.headline.includes(row.excerpt)) {
+      expect(original.closest("li")?.textContent).toContain(row.excerpt);
+    }
+    expect(node("dialog")).toBeNull();
     expect(original.getAttribute("aria-haspopup")).toBe("dialog");
     const url = location.href;
     const before = history.length;
@@ -196,10 +202,10 @@ describe("outlook inside the daily edition", () => {
       await act(async () => {
         original.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...options }));
       });
-      expect(node("dialog")).toBe(source);
+      expect(node("dialog")).toBeNull();
       expect(location.href).toBe(url);
     }
-    await click("dialog .o-original");
+    await click("#o-sources .o-report");
     expect(node("dialog")).toBeNull();
     expect(location.href).toBe(original.href);
     expect(history.state.readingBackground.href).toBe(url);
@@ -210,9 +216,52 @@ describe("outlook inside the daily edition", () => {
       await back;
     });
     expect(location.href).toBe(url);
-    expect(node("dialog").getAttribute("aria-label")).toBe(source.getAttribute("aria-label"));
+    expect(node("dialog")).toBeNull();
     expect(node("#o-sources").hidden).toBe(false);
-    expect(document.activeElement).toBe(node("dialog .r-sheet-close"));
+    await act(async () => new Promise(requestAnimationFrame));
+    expect(document.activeElement).toBe(original);
+  });
+
+  it("returns to the specific review when a closed disclosure also cites the same article", async () => {
+    const reader = archive();
+    const review = await reader.loadReview();
+    const sample = { ...review.results[0], end: dates[1] };
+    const results = [sample, { ...sample, key: "another-review" }];
+    vi.spyOn(reader, "loadReview").mockResolvedValue({ ...review, results });
+    await act(async () => root.render(<Linked reader={reader} />));
+    await click("#o-review-toggle");
+    await click("#o-review article:nth-of-type(2) summary");
+    const first = node("#o-review details .o-report");
+    const second = node("#o-review details[open] .o-report");
+    expect(second).not.toBe(first);
+    expect(second.getAttribute("href")).toBe(first.getAttribute("href"));
+    await act(async () => second.click());
+    await act(async () => {
+      const back = new Promise((resolve) => window.addEventListener("popstate", resolve, { once: true }));
+      history.back();
+      await back;
+    });
+    await act(async () => new Promise(requestAnimationFrame));
+    expect(document.activeElement).toBe(second);
+    expect(first.closest("details")?.open).toBe(false);
+
+    await click("#o-review-toggle");
+    expect(node("#o-review").hidden).toBe(true);
+    const traverse = async (delta: number) => {
+      await act(async () => {
+        const done = new Promise((resolve) => window.addEventListener("popstate", resolve, { once: true }));
+        history.go(delta);
+        await done;
+      });
+    };
+    await traverse(1);
+    expect(node("#o-review").hidden).toBe(false);
+    await traverse(-1);
+    await act(async () => new Promise(requestAnimationFrame));
+    expect(node("#o-review article:nth-of-type(1) details").hasAttribute("open")).toBe(false);
+    const restored = node("#o-review article:nth-of-type(2) details[open] .o-report");
+    expect(restored).not.toBeNull();
+    expect(document.activeElement).toBe(restored);
   });
 
   it("renders a question once when a week has no forecast, and opens confirmed dates as evidence", async () => {

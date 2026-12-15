@@ -1,11 +1,11 @@
 import { useCalendarFocus } from "./lib/calendar-focus";
 import { sameYear } from "./lib/calendar-dates";
 import { editionsNewestFirst } from "./lib/edition-order";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, CaretDown } from "@phosphor-icons/react";
 import { useArchiveData } from "./lib/useArchiveData";
 import { readEdition, type EnglishCatalogue } from "./lib/reader-edition";
-import { fragment, primaryClick, releaseAnchor } from "./lib/reader-location";
+import { atEditionTop, fragment, primaryClick, releaseAnchor } from "./lib/reader-location";
 import { readingPlan } from "./press/readingPlan";
 import { ReadingArchive } from "./components/ReadingArchive";
 import { loadReadingCalendar, type ReadingCalendar } from "./lib/reading-calendar";
@@ -14,7 +14,7 @@ import type { BriefEdition, BriefManifest, BriefManifestItem, BriefSearchIndex }
 import "./reading.css";
 import { catchupLanguageHref } from "./lib/catchup-location";
 import { Catchup } from "./components/Catchup";
-import { EditionLoading } from "./components/EditionLoading";
+import { LoadingPage } from "./components/EditionLoading";
 import { ReadingFrame } from "./components/ReadingFrame";
 import { listHeadline } from "./press/typography";
 import { Lead, Story, StoryReader, sectionNames } from "./press/News";
@@ -69,28 +69,20 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
   const [retry, setRetry] = useState(0);
   const archiveOffset = useRef<number | null>(null);
   const pageRef = useRef<HTMLDivElement>(null);
-  const searchPending = useRef(false);
   const topics = useTopicNavigation(location, setLocation, positionSection);
   const t = (zh: string, en: string) => (viewEnglish ? en : zh);
 
-  const focusSearch = useCallback(() => {
+  function focusSearch() {
     const archive = archiveRef.current;
     archive?.querySelector("input")?.focus({ preventScroll: true });
     archive?.scrollIntoView({ block: "start", behavior: "instant" });
     positionSection("archive");
-  }, [archiveRef, positionSection]);
-  useLayoutEffect(() => {
-    if (catchupOpen || !searchPending.current) return;
-    searchPending.current = false;
-    focusSearch();
-  }, [catchupOpen, focusSearch]);
+  }
 
   function openSearch() {
-    if (catchupOpen) {
-      searchPending.current = true;
-      topics.leave("archive");
-      return;
-    }
+    // Wait until the daily view is visible. Focus the input once, without
+    // first moving focus (and the viewport) to its containing section.
+    if (catchupOpen) return topics.leave("archive", focusSearch);
     if (window.location.hash !== "#archive") {
       window.history.pushState(null, "", "#archive");
       syncLocation();
@@ -98,18 +90,7 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
     // Refocusing a previously visited search must also work at the same URL.
     focusSearch();
   }
-  useEffect(() => {
-    const restore = () => {
-      searchPending.current = false;
-      syncLocation();
-    };
-    window.addEventListener("popstate", restore);
-    window.addEventListener("hashchange", restore);
-    return () => {
-      window.removeEventListener("popstate", restore);
-      window.removeEventListener("hashchange", restore);
-    };
-  }, [syncLocation]);
+
   // A late manifest can replace the full calendar with a shorter selection and insert the pager.
   // Keep the archive in place only while the reader is actually there.
   useLayoutEffect(() => {
@@ -163,7 +144,7 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
     return () => controller.abort();
   }, [edition, manifest, manifestState, english, calendarRetry]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!edition) return;
     const url = new URL(window.location.href);
     const id = outlookDate(url.hash) !== null ? "outlook" : fragment(url);
@@ -180,6 +161,8 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
       if (note) note.open = true;
     }
     if (id === "archive" || id === "outlook" || id === "upcoming") {
+      // Land before the first paint, then keep the section steady as data arrives.
+      document.getElementById(id)?.scrollIntoView?.({ block: "start", behavior: "instant" });
       positionSection(id);
       return;
     }
@@ -202,6 +185,7 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
   const directory = !catchupOpen && storyId === "edition-directory" && stories.length > 0;
   const currentStory = catchupOpen && !overlay ? -1 : (positions.get(storyId) ?? -1);
   const storyTopics = catchupOpen ? false : topics.enter;
+  const coverLoading = catchupOpen ? "hidden" : atEditionTop(location) ? "eager" : "lazy";
   const dismissFocus = useRef<{ section?: string; story?: string } | null>(null);
 
   function closeSheet() {
@@ -237,10 +221,7 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
       link?.focus({ preventScroll: true });
       link?.scrollIntoView?.({ block: "center", behavior: "instant" });
     } else {
-      const link = pageRef.current?.querySelector<HTMLAnchorElement>(".r-header .r-contents");
-      const trigger =
-        link && getComputedStyle(link).display !== "none" ? link : pageRef.current?.querySelector<HTMLElement>(".r-menu-open");
-      trigger?.focus({ preventScroll: true });
+      pageRef.current?.querySelector<HTMLAnchorElement>(".r-header .r-contents")?.focus({ preventScroll: true });
     }
   }, [directory, overlay, currentStory, positionSection]);
   const archives = useMemo(() => {
@@ -278,6 +259,7 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
     );
   };
   const currentId = edition?.id || requestedId || englishCatalogue?.canonicalId;
+  const recoveryIssue = archives[0]?.id === requestedId ? null : archives[0]?.id ?? null;
   const switchHref =
     catchupOpen && edition
       ? catchupLanguageHref(location.search, !viewEnglish)
@@ -285,6 +267,10 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
   const alternative = englishIndex?.editions.find(
     (item) => item.editionId === englishIndex.latestAvailableEditionId && item.editionId !== currentId
   );
+
+  // Keep the same loading surface as the route. An empty masthead and the
+  // footer would otherwise appear, then jump when the edition arrives.
+  if (!edition && !loadError) return <LoadingPage english={viewEnglish} />;
 
   return (
     <ReadingFrame
@@ -323,33 +309,31 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
     >
       {!edition ? (
         <main className="r-loading r-container" id="top" tabIndex={-1}>
-          {loadError ? (
-            <div className="r-recovery" role="alert">
-              <h1>{t("暂时无法打开这份简报", "This edition is unavailable")}</h1>
-              <p>{loadError}</p>
-              <div className="r-recovery-actions">
-                <button className="r-button" onClick={() => setRetry((value) => value + 1)}>
-                  {t("重试", "Try again")}
-                </button>
-                <a href={english ? switchHref : readingHref(archives[0]?.id)}>
-                  {t(archives.length ? "查看最近归档" : "返回最新一期", "Read in Chinese")}
-                  <ArrowRight />
-                </a>
-              </div>
-              {english && alternative?.status === "available" && (
-                <a className="r-english-alternative" href={readingLanguageHref(location, alternative.editionId, true)}>
-                  <span>
-                    Latest available English edition ·{" "}
-                    <time dateTime={alternative.editionId.slice(0, 10)}>{alternative.editionId.slice(0, 10)}</time>
-                  </span>
-                  <strong>{alternative.archiveTitle}</strong>
+          <div className="r-recovery" role="alert">
+            <h1>{t("暂时无法打开这份简报", "This edition is unavailable")}</h1>
+            <p>{loadError}</p>
+            <div className="r-recovery-actions">
+              <button className="r-button" onClick={() => setRetry((value) => value + 1)}>
+                {t("重试", "Try again")}
+              </button>
+              {(english || requestedId || recoveryIssue) && (
+                <a href={english ? switchHref : readingLanguageHref(location, recoveryIssue, false)}>
+                  {t(recoveryIssue ? "查看最近归档" : "返回最新一期", "Read in Chinese")}
                   <ArrowRight />
                 </a>
               )}
             </div>
-          ) : (
-            <EditionLoading english={english} />
-          )}
+            {english && alternative?.status === "available" && (
+              <a className="r-english-alternative" href={readingLanguageHref(location, alternative.editionId, true)}>
+                <span>
+                  Latest available English edition ·{" "}
+                  <time dateTime={alternative.editionId.slice(0, 10)}>{alternative.editionId.slice(0, 10)}</time>
+                </span>
+                <strong>{alternative.archiveTitle}</strong>
+                <ArrowRight />
+              </a>
+            )}
+          </div>
         </main>
       ) : (
         <main className="r-container" id="top" tabIndex={-1}>
@@ -367,7 +351,7 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
           <div hidden={catchupOpen}>
             <section className="r-lead" id="content" tabIndex={-1} aria-labelledby="r-edition-title">
               {lead ? (
-                <Lead entry={lead} edition={edition} english={english} open={openStory} onTopic={topics.enter} />
+                <Lead entry={lead} edition={edition} loading={coverLoading} english={english} open={openStory} onTopic={topics.enter} />
               ) : (
                 <>
                   <h1 id="r-edition-title">{edition.archiveTitle || t("游戏日报", "Daily Game Brief")}</h1>
@@ -487,6 +471,7 @@ export default function ReadingApp({ english = false, initialEdition, initialMan
               english={english}
               editionId={edition.id}
               editions={archives}
+              canonicalEditions={manifest?.editions}
               manifestState={manifestState === "ready" && position < 0 ? "error" : manifestState}
               retryManifest={initialEdition ? undefined : retryManifest}
               searchIndex={searchIndex}

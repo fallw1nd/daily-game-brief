@@ -70,6 +70,7 @@ export function catchupTopicHref(topic: string, editionId: string, english: bool
   params.set("catchup", "1");
   params.set("cuDays", "all");
   params.set("cuTopic", resolveCatchupTopic(topic));
+  params.set("cuOrder", "latest");
   return `${import.meta.env.BASE_URL}?${params}#catchup`;
 }
 
@@ -93,6 +94,9 @@ export function catchupExitHref(search: string, anchor: string): string {
 
 export function catchupEntryHref(search: string, related?: URL): string {
   const params = new URLSearchParams(search);
+  // Opt fresh visits into recent coverage explicitly. Old links and shares
+  // without an order keep their original chronological reading sequence.
+  const fresh = !params.has("catchup") && !keys.some((key) => params.has(key));
   params.set("catchup", "1");
   if (related) {
     // Outlook cites the original Chinese report even in the English reader.
@@ -104,6 +108,6 @@ export function catchupEntryHref(search: string, related?: URL): string {
       const value = related.searchParams.get(key);
       if (value) params.set(key, value);
     }
-  }
+  } else if (fresh) params.set("cuOrder", "latest");
   return `${import.meta.env.BASE_URL}?${params}#catchup`;
 }

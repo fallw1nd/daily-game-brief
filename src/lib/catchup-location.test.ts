@@ -2,6 +2,20 @@ import { describe, expect, it } from "vitest";
 import { catchupEntryHref, catchupExitHref, catchupLanguageHref, catchupLocationRange, catchupShareUrl, catchupTopicHref, readCatchupLocation, writeCatchupLocation } from "./catchup-location";
 
 describe("catch-up location", () => {
+  it("requests recent coverage on fresh visits without reordering saved or shared timelines", () => {
+    const site = "https://example.org/";
+    const entry = (query: string) => new URL(catchupEntryHref(query), site).searchParams;
+    const daily = entry("?lang=en&edition=original&q=Steam");
+    expect(daily.get("cuOrder")).toBe("latest");
+    expect(daily.get("q")).toBe("Steam");
+    expect(entry("?catchup=1").has("cuOrder")).toBe(false);
+    expect(entry("?cuTopic=gta-6&cuLimit=24").has("cuOrder")).toBe(false);
+    const related = new URL(catchupTopicHref("gta-6", "original", false), site);
+    expect(related.searchParams.get("cuOrder")).toBe("latest");
+    const target = new URL(catchupEntryHref("?q=Steam", related), site);
+    expect(readCatchupLocation(target.search)).toMatchObject({ days: "all", topic: "grand-theft-auto-vi", order: "latest" });
+    expect(catchupExitHref(daily.toString(), "content")).not.toContain("cuOrder");
+  });
   it("keeps archive context but retires topic filters in an independent reader link", () => {
     const search = "?view=reading&edition=2026-11-07-daily&lang=en&q=007&results=24&catchup=1&cuDays=custom&cuFrom=2026-11-01&cuTo=2026-11-07&cuTopic=gta-6&cuLimit=36";
     const original = new URLSearchParams(search);

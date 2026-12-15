@@ -18,6 +18,53 @@ async function requireData<T>(request: Promise<T>, message: string): Promise<T> 
   }
 }
 
+const translationError = "English version is temporarily unavailable for this edition.";
+
+async function englishFiles(
+  requestedId: string | null,
+  signal: AbortSignal,
+  onCatalogue: (catalogue: EnglishCatalogue) => void
+) {
+  // A failed file should also stop its unfinished sibling, without cancelling
+  // the reader's own signal (which still needs to surface the error).
+  signal.throwIfAborted();
+  const requests = new AbortController();
+  const stop = () => requests.abort(signal.reason);
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    const catalogue = requireData(loadEnglishLocaleIndex(requests.signal), "The English edition list could not be loaded.")
+      .then((index) => {
+        requests.signal.throwIfAborted();
+        const id = requestedId ?? index.latestAvailableEditionId;
+        const available = index.editions.some((item) => item.editionId === id && item.status === "available");
+        if (!validEditionId(id) || (requestedId === null && !available)) {
+          throw new Error("No English edition is currently available.");
+        }
+        return { id, available, index };
+      });
+
+    // A pinned issue can start before the catalogue. The English home needs
+    // the catalogue's ID, but neither file depends on the other's response.
+    const source = (id: string) => requireData(loadArchivedEdition(id, requests.signal), "The requested issue could not be loaded.");
+    const canonical = requestedId === null ? catalogue.then(({ id }) => source(id)) : source(requestedId);
+    return await Promise.all([
+      // Offer a pinned Chinese recovery link only after the original loaded.
+      // A catalogue entry alone does not prove the archive file is readable.
+      Promise.all([canonical, catalogue]).then(([edition, { index }]) => {
+        requests.signal.throwIfAborted();
+        onCatalogue({ canonicalId: edition.id, index });
+        return edition;
+      }),
+      catalogue.then(({ id, available }) =>
+        available ? requireData(loadEnglishOverlay(id, requests.signal), translationError) : undefined
+      ),
+    ]);
+  } finally {
+    signal.removeEventListener("abort", stop);
+    stop();
+  }
+}
+
 export async function readEdition(
   requestedId: string | null,
   english: boolean,
@@ -33,33 +80,13 @@ export async function readEdition(
       : requireData(loadArchivedEdition(requestedId, signal), "无法核对该期归档，请稍后重试。");
   }
 
-  // Only the unpinned English home follows the most recent readable issue.
-  // For an explicit link we already know which canonical file we need.
-  const [index, requested] = await Promise.all([
-    requireData(loadEnglishLocaleIndex(signal), "The English edition list could not be loaded."),
-    requestedId === null
-      ? undefined
-      : requireData(loadArchivedEdition(requestedId, signal), "The requested issue could not be loaded."),
-  ]);
+  const [canonical, overlay] = await englishFiles(requestedId, signal, onCatalogue);
   signal.throwIfAborted();
-  const target = requestedId ?? index.latestAvailableEditionId;
-  const available = index.editions.some((item) => item.editionId === target && item.status === "available");
-  if (requestedId === null && (!available || !validEditionId(target))) {
-    throw new Error("No English edition is currently available.");
-  }
-  const canonical =
-    requested ?? (await requireData(loadArchivedEdition(target!, signal), "The requested issue could not be loaded."));
-  signal.throwIfAborted();
-  onCatalogue({ canonicalId: canonical.id, index });
-  if (!available) throw new Error("The " + canonical.date + " edition is unavailable in English.");
-
-  const message = "English version is temporarily unavailable for this edition.";
-  const overlay = await requireData(loadEnglishOverlay(canonical.id, signal), message);
-  signal.throwIfAborted();
-  const validation = await requireData(validateEnglishOverlayForRender(canonical, overlay), message);
+  if (!overlay) throw new Error("The " + canonical.date + " edition is unavailable in English.");
+  const validation = await requireData(validateEnglishOverlayForRender(canonical, overlay), translationError);
   signal.throwIfAborted();
   if (validation.status !== "available") throw new Error(validation.message);
   const edition = projectEnglishEdition(canonical, overlay);
-  if (!edition) throw new Error(message);
+  if (!edition) throw new Error(translationError);
   return edition;
 }

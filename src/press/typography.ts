@@ -1,4 +1,4 @@
-import type { BriefEntry } from "../types";
+import type { BriefEntry, BriefSearchEntry } from "../types";
 
 // The first eight issues used a separate subject column. Migration put all
 // issues on schema v2 without a column-layout flag. Two English overlays have
@@ -17,19 +17,23 @@ const archivedColumns = new Map<string, SubjectColumn>([
 
 const fold = (value: string) => value.normalize("NFKC").replace(/[‘’]/g, "'").replace(/\s+/g, " ").toLowerCase();
 
-export function fullHeadline({ headline, title }: Pick<BriefEntry, "headline" | "title">, english: boolean, editionId: string) {
+type HeadlineEntry = Pick<BriefEntry, "headline" | "title"> | Pick<BriefSearchEntry, "headline" | "titleZhCn" | "titleEn">;
+
+export function fullHeadline(entry: HeadlineEntry, english: boolean, editionId: string) {
+  const { headline } = entry;
   const column = archivedColumns.get(editionId);
   if (!column || (english && column === "zh-only")) return headline;
-  const local = !english && title.title_zh_cn;
-  const subject = local || title.title_en;
+  const local = !english && ("title" in entry ? entry.title.title_zh_cn : entry.titleZhCn);
+  const original = "title" in entry ? entry.title.title_en : entry.titleEn;
+  const subject = local || original;
   if (!subject) return headline;
   const text = fold(headline);
-  const names = [local && local.split("（")[0], title.title_en];
+  const names = [local && local.split("（")[0], original];
   if (names.some((name) => name && text.includes(fold(name)))) return headline;
   return subject + (english ? " — " : " ") + headline;
 }
 
-export function listHeadline(entry: BriefEntry, english: boolean, editionId: string) {
+export function listHeadline(entry: HeadlineEntry, english: boolean, editionId: string) {
   // A few early briefs prepended the identical title twice. Collapse only
   // that exact repetition in lists. Keep the full source text in detail.
   return fullHeadline(entry, english, editionId).replace(/^(《[^《》]+》)：(?=\1)/u, "");

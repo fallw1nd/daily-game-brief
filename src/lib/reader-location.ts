@@ -8,6 +8,11 @@ export function fragment(url: Pick<Location, "hash">) {
   }
 }
 
+// A section or story permalink needs its destination before the cover.
+export function atEditionTop({ hash }: Pick<Location, "hash">) {
+  return hash === "" || hash === "#top" || hash === "#content";
+}
+
 // The similarly named department contains news about upcoming games.
 export function releaseAnchor(id: string) {
   return id.startsWith("release-") && id !== "release-news";

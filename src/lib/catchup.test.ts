@@ -171,6 +171,20 @@ describe("reviewed topic identities", () => {
   });
 });
 
+it("shares numbered spellings with the archive while keeping separate published topic keys", () => {
+  const find = createTopicFinder([
+    entry({ titleKey: "hardware", titleEn: "Nintendo Switch 2" }),
+    entry({ titleKey: "model", titleEn: "Nintendo Switch 20" }),
+    entry({ titleKey: "cross-field", titleZhCn: "Switch", titleEn: "2" }),
+    entry({ titleKey: "grand-theft-auto-vi", titleEn: "Grand Theft Auto VI" }),
+    entry({ titleKey: "unrelated", titleEn: "GTA6" }),
+  ]);
+  expect([...find("Ｓｗｉｔｃｈ２")]).toEqual(["hardware"]);
+  expect([...find("GTAVI")]).toEqual(["grand-theft-auto-vi"]);
+  expect([...find("GTA6")]).toEqual(["grand-theft-auto-vi", "unrelated"]);
+  expect(find("GTAVII").size).toBe(0);
+});
+
 it("uses only real dates for topic discovery and counts reviewed aliases in the chosen window", () => {
   const old = entry({ date: "2026-09-01", titleKey: "gta-6", titleEn: "GTA 6" });
   const latest = entry({ date: "2026-12-05", titleKey: "grand-theft-auto-vi", titleEn: "Grand Theft Auto VI" });
