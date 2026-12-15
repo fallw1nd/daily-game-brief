@@ -3,6 +3,8 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
+  ArrowsInSimple,
+  ArrowsOutSimple,
   CaretDown,
   Check,
   ClockCounterClockwise,
@@ -12,6 +14,8 @@ import {
 } from "@phosphor-icons/react";
 import { chineseTopics, englishTopics } from "virtual:reader-related";
 import thumbnails from "virtual:reader-thumbnails";
+import { assetKey } from "../lib/locale-projection.js";
+import { readerCover } from "../lib/reader-cover";
 import { Photo } from "../components/ReadingPhoto";
 import { platformNoteOnly, topicKey } from "../lib/catchup";
 import { catchupTopicHref } from "../lib/catchup-location";
@@ -74,11 +78,16 @@ export type OnTopic = ((event: MouseEvent<HTMLAnchorElement>) => void) | false;
 type EntryProps = { entry: BriefEntry; english: boolean; onTopic?: OnTopic };
 type HeadlineProps = EntryProps & { headline: string };
 
+// A source can relay an official response to an unconfirmed report.
+// Keep the uncertainty by the headline and the source type in the ledger.
+function isUnconfirmed(entry: BriefEntry) {
+  return entry.fact_status === "unconfirmed" || entry.entry_flags.includes("rumor") || entry.section === "rumors";
+}
+
 function storyWarnings({ entry, english, headline }: HeadlineProps) {
   const warnings: string[] = [];
   const t = (zh: string, en: string) => (english ? en : zh);
-  if (entry.fact_status === "unconfirmed" || entry.entry_flags.includes("rumor") || entry.section === "rumors")
-    warnings.push(t("未经证实", "Unconfirmed"));
+  if (isUnconfirmed(entry)) warnings.push(t("未经证实", "Unconfirmed"));
   if (entry.time_status === "time_unverified" || entry.time_status === "uncertain")
     warnings.push(!english && entry.timeNote.includes("未标明时区") ? "时区未明" : t("时间待核", "Time unverified"));
   else if (entry.entry_flags.includes("time_uncertain")) warnings.push(t("事件时间待核", "Event time unverified"));
@@ -147,9 +156,13 @@ function TopicLink({ entry, editionId, english, compact, onTopic }: EntryProps &
   );
 }
 
-export function Lead({ entry, edition, english, open, onTopic }: EntryProps & { edition: BriefEdition; open: ReadStory }) {
+type LeadProps = EntryProps & { edition: BriefEdition; open: ReadStory; loading?: "eager" | "lazy" | "hidden" };
+
+export function Lead({ entry, edition, english, open, onTopic, loading = "eager" }: LeadProps) {
   const { archiveTitle: title, id: editionId } = edition;
-  const photo = imageOf(entry);
+  // The daily page stays mounted while the reader browses topics. An eager
+  // cover on that hidden page would still compete with the selected story.
+  const photo = loading === "hidden" ? undefined : imageOf(entry);
   // A copied link or a new tab must still find this story after the next issue.
   // Ordinary clicks are intercepted by ReadingApp for in-place navigation.
   const url = readingHref(editionId, entry.id, english);
@@ -158,7 +171,13 @@ export function Lead({ entry, edition, english, open, onTopic }: EntryProps & { 
     <article id={entry.id} className="r-lead-grid">
       {photo && (
         <div className="r-lead-image">
-          <Photo asset={photo} lead preview english={english} />
+          <Photo
+            asset={photo}
+            lead={loading === "eager"}
+            sources={readerCover?.key === assetKey(entry.id, photo) ? readerCover.sources : undefined}
+            preview
+            english={english}
+          />
         </div>
       )}
       <div className="r-lead-copy">
@@ -197,7 +216,7 @@ export function Story({ entry, english, open, editionId, onTopic }: PreviewProps
           <TopicLink onTopic={onTopic} entry={entry} english={english} editionId={editionId} compact />
         </span>
       </div>
-      {photo && <Photo asset={photo} preview thumbnail={thumbnails[photo.url]} english={english} />}
+      {photo && <Photo asset={photo} preview thumbnail={thumbnails[assetKey(entry.id, photo)]} english={english} />}
       <h3>
         <a href={readingHref(editionId, entry.id, english)} onClick={(e) => open(e, entry.id)} aria-haspopup="dialog">
           <Headline text={headline} />
@@ -295,26 +314,48 @@ function titleRecord({ title_zh_cn: local, title_en: original, title_zh_status: 
   return [...new Set([name, original, titleNames[status]].filter(Boolean))].join(" · ");
 }
 
+const motionAllowed = () => window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches;
+
+// Reveal only the clipped portion. On short screens keep the disclosure
+// reachable, and never scroll the page behind the sheet or move focus.
+function revealInSheet(element: HTMLElement) {
+  const body = element.closest<HTMLElement>(".r-sheet-body");
+  if (!body) return;
+  const { top, bottom } = body.getBoundingClientRect();
+  const panel = element.getBoundingClientRect();
+  const offset = Math.min(panel.bottom - bottom + 8, panel.top - top - 8);
+  if (offset <= 0) return;
+  body.scrollBy({ top: Math.ceil(offset), behavior: motionAllowed() ? "smooth" : "instant" });
+}
+
 export function Evidence({ entry, english, linked }: EntryProps & { linked?: string }) {
   const t = (zh: string, en: string) => (english ? en : zh);
   const image = imageOf(entry);
-  // A report often supplies the photo too. Keep both roles and every credit,
-  // without repeating a destination or rearranging the evidence list.
   const imageSource = image && entry.sources.find((source) => source.url === image.sourceUrl);
+  // The byline immediately above this disclosure can also credit the photo.
+  // A different name, URL or second source needs the original ordered list.
+  const soleCredit =
+    entry.sources.length === 1 && imageSource && imageSource.url === linked && image?.credit === imageSource.label;
+  const kinds = { primary: t("一手", "Primary"), secondary: t("补充", "Secondary"), discovery: t("线索", "Tip") };
   return (
     <div className="r-evidence">
-      <details>
+      <details onToggle={({ currentTarget }) => currentTarget.open && revealInSheet(currentTarget)}>
         <summary>
           {t("来源与核验", "Sources & verification")}
           <CaretDown />
         </summary>
         <div className="r-evidence-panel">
           <div className="r-signals">
-            <strong>{readingStatus(entry.fact_status, english)}</strong>
+            {(!linked || isUnconfirmed(entry)) && <strong>{readingStatus(entry.fact_status, english)}</strong>}
             {entry.entry_flags.includes("supplement") && entry.section !== "observations" && (
               <span>{t("跨期补遗", "Earlier report")}</span>
             )}
             <EvidenceTime entry={entry} english={english} />
+            {soleCredit && (
+              <span className="r-credit-type">
+                {kinds[imageSource.kind] + t("来源 · 图源", " source · Image")}
+              </span>
+            )}
             {entry.entry_flags.includes("region_difference") && (
               <span className="r-warning">{t("地区有别", "Varies by region")}</span>
             )}
@@ -344,29 +385,31 @@ export function Evidence({ entry, english, linked }: EntryProps & { linked?: str
               </div>
             )}
           </dl>
-          <ul>
-            {entry.sources.map((source, index) => (
-              <li key={source.url + index}>
-                {source.url === linked ? (
-                  <bdi>{source.label}</bdi>
-                ) : (
-                  <a href={source.url} target="_blank" rel="noreferrer">
-                    {source.label}
-                    <ArrowUpRight />
-                  </a>
-                )}
-                <span>
-                  {{ primary: t("一手", "Primary"), secondary: t("补充", "Secondary"), discovery: t("线索", "Tip") }[source.kind]}
-                  {image && source === imageSource && image.credit === source.label && t(" · 图源", " · Image")}
-                </span>
-                {image && source === imageSource && image.credit !== source.label && (
-                  <small>
-                    {t("图源", "Image")} · {image.credit}
-                  </small>
-                )}
-              </li>
-            ))}
-          </ul>
+          {!soleCredit && entry.sources.length > 0 && (
+            <ul>
+              {entry.sources.map((source, index) => (
+                <li key={source.url + index}>
+                  {source.url === linked ? (
+                    <bdi>{source.label}</bdi>
+                  ) : (
+                    <a href={source.url} target="_blank" rel="noreferrer">
+                      {source.label}
+                      <ArrowUpRight />
+                    </a>
+                  )}
+                  <span>
+                    {kinds[source.kind]}
+                    {image && source === imageSource && image.credit === source.label && t(" · 图源", " · Image")}
+                  </span>
+                  {image && source === imageSource && image.credit !== source.label && (
+                    <small>
+                      {t("图源", "Image")} · {image.credit}
+                    </small>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
           {image && !imageSource && (
             <a href={image.sourceUrl} target="_blank" rel="noreferrer">
               {t("图源", "Image")} · {image.credit}
@@ -376,6 +419,50 @@ export function Evidence({ entry, english, linked }: EntryProps & { linked?: str
           {!image && <p>{entry.imageNote || t("暂无可核实配图。", "No verified image available.")}</p>}
         </div>
       </details>
+    </div>
+  );
+}
+
+function StoryPhoto({ entry, english }: EntryProps) {
+  const [large, setLarge] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const origin = useRef<DOMRect | null>(null);
+
+  function resize() {
+    origin.current = motionAllowed() && ref.current ? ref.current.getBoundingClientRect() : null;
+    setLarge(!large);
+  }
+
+  // Reflow the paragraph only once. Animate the same image from its prior
+  // bounds, including when a tap reverses an unfinished enlargement.
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    if (large) revealInSheet(node);
+    const from = origin.current;
+    if (!from?.width || !node.animate) return;
+    const to = node.getBoundingClientRect();
+    if (!to.width) return;
+    const transform = `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width})`;
+    const motion = node.animate({ transform: [transform, "none"] }, {
+      duration: large ? 220 : 170,
+      easing: "cubic-bezier(.21,.8,.23,1)",
+    });
+    return () => motion.cancel();
+  }, [large]);
+  const photo = imageOf(entry);
+  if (!photo) return null;
+  return (
+    <div className="r-story-photo" data-large={large || undefined} ref={ref}>
+      <Photo asset={photo} preview lead english={english} />
+      <button
+        type="button"
+        aria-label={large ? (english ? "Shrink image" : "缩小配图") : english ? "Enlarge image" : "放大配图"}
+        aria-expanded={large}
+        onClick={resize}
+      >
+        {large ? <ArrowsInSimple /> : <ArrowsOutSimple />}
+      </button>
     </div>
   );
 }
@@ -391,6 +478,7 @@ function StoryBody({
   direction,
 }: HeadlineProps & { ref: Ref<HTMLDivElement>; editionId: string; title: string; direction: number }) {
   const t = (zh: string, en: string) => (english ? en : zh);
+  const linked = preferredSource(entry)?.url;
   useEffect(() => {
     const previous = document.title;
     const current = title + " · " + t("游戏圈动态", "Daily Game Brief");
@@ -411,12 +499,13 @@ function StoryBody({
       <div className="r-story-detail" key={entry.id}>
         <div className="r-kicker">
           <span>{sectionNames[entry.section][english ? 1 : 0]}</span>
+          {linked && !isUnconfirmed(entry) && <span className="r-report-status">{readingStatus(entry.fact_status, english)}</span>}
           <StoryFlags entry={entry} english={english} headline={headline} />
         </div>
         <h2>
           <Headline text={headline} />
         </h2>
-        <Photo asset={imageOf(entry)} preview lead english={english} />
+        <StoryPhoto entry={entry} english={english} />
         <p className="r-summary">
           <Phrases text={entry.summary} prose />
         </p>
@@ -433,11 +522,11 @@ function StoryBody({
             </ul>
           )}
         </div>
+        <Evidence entry={entry} english={english} linked={linked} />
         <div className="r-story-actions">
           <TopicLink onTopic={onTopic} entry={entry} editionId={editionId} english={english} />
           <Share url={readingHref(editionId, entry.id, english)} title={title} english={english} />
         </div>
-        <Evidence entry={entry} english={english} linked={preferredSource(entry)?.url} />
       </div>
     </div>
   );

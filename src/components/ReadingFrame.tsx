@@ -222,38 +222,27 @@ export function ReadingFrame({
   const count =
     edition &&
     t(edition.entries.length + " 条新闻", edition.entries.length === 1 ? "1 story" : edition.entries.length + " stories");
-  function shortcut(href: string, open: () => void, content: ReactNode, inMenu: boolean, directory = false) {
-    return (
+  const issueDetails = edition && (
+    <span className="r-issue">
+      <strong>{issue}</strong>
+      <time dateTime={date}>{published}</time>
+    </span>
+  );
+  const topicLink = (inMenu: boolean) =>
+    topics && (
       <a
-        href={href}
-        className={directory ? "r-contents" : undefined}
-        aria-haspopup={directory ? "dialog" : undefined}
+        href={topics.href}
         onClick={(event) => {
           if (!primaryClick(event)) return;
           event.preventDefault();
-          if (inMenu) fromMenu(open);
-          else open();
+          if (inMenu) fromMenu(topics.open);
+          else topics.open();
         }}
       >
-        {content}
-        {directory && !inMenu ? <CaretDown /> : <CaretRight />}
+        {t("主题追踪", "Topics")}
+        <CaretRight />
       </a>
     );
-  }
-  const directory = (inMenu: boolean) =>
-    onDirectory &&
-    count &&
-    shortcut(
-      "#edition-directory",
-      onDirectory,
-      <>
-        {inMenu ? t("本期目录", "Contents") : t("目录", "Contents")}
-        <small>{count}</small>
-      </>,
-      inMenu,
-      true
-    );
-  const topicLink = (inMenu: boolean) => topics && shortcut(topics.href, topics.open, t("主题追踪", "Topics"), inMenu);
   const lang = switchHref && (
     <a href={switchHref} lang={english ? "zh-CN" : "en"} aria-label={t("EN · Switch to English", "切换到中文")}>
       {english ? "中文" : "EN"}
@@ -326,20 +315,31 @@ export function ReadingFrame({
                 </button>
               )}
             </div>
-            {edition && (
-              <div className="r-mast-date">
-                <strong>{issue}</strong>
-                <time dateTime={date}>{published}</time>
-              </div>
-            )}
           </div>
           {navigation && (
             <div className="r-edition-bar r-container">
               {edition && (
                 <div className="r-edition-line">
-                  <strong>{issue}</strong>
-                  <time dateTime={date}>{published}</time>
-                  {directory(false)}
+                  {onDirectory ? (
+                    <a
+                      className="r-contents"
+                      href="#edition-directory"
+                      aria-haspopup="dialog"
+                      title={t("本期目录", "Contents")}
+                      onClick={(event) => {
+                        if (!primaryClick(event)) return;
+                        event.preventDefault();
+                        onDirectory();
+                      }}
+                    >
+                      {issueDetails}
+                      <span className="r-contents-label">{t("目录", "Contents")}</span>
+                      <small>{count}</small>
+                      <CaretDown aria-hidden="true" />
+                    </a>
+                  ) : (
+                    issueDetails
+                  )}
                 </div>
               )}
               {navigation}
@@ -357,7 +357,6 @@ export function ReadingFrame({
             onDismiss={() => setMenu(false)}
           >
             <div className="r-menu-body">
-              {directory(true)}
               {topicLink(true)}
               {switchHref && (
                 <a href={switchHref} lang={english ? "zh-CN" : "en"}>

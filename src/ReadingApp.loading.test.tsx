@@ -327,12 +327,14 @@ describe("ReadingApp request recovery", () => {
       return stage === "headers" ? new Promise<Response>(() => {}) : { ok: true, json: () => new Promise(() => {}) } as Response;
     });
     await mount();
-    expect(container.querySelector("h1")?.textContent).toBe("正在读取简报");
+    expect(container.querySelector(".r-loading-page h1")?.textContent).toBe("正在读取简报");
+    expect(container.querySelector(".r-header, .r-footer")).toBeNull();
     await act(async () => vi.advanceTimersByTimeAsync(10_000));
     expect(container.textContent).toContain("连接较慢");
     await act(async () => vi.advanceTimersByTimeAsync(JSON_REQUEST_TIMEOUT_MS - 10_000));
     expect(container.querySelector("h1")?.textContent).toBe("暂时无法打开这份简报");
     expect(callsTo("latest.json")[0][1]?.signal?.aborted).toBe(true);
+    expect(container.querySelector(".r-header")).toBeTruthy();
     stalled = false;
     await act(async () => button("重试").click());
     expect(container.querySelector("h1")?.textContent).toBe(edition.archiveTitle);
@@ -413,6 +415,28 @@ describe("ReadingApp request recovery", () => {
     expect(callsTo("locales/en/index.json")).toHaveLength(1);
     expect(callsTo("latest.json")).toHaveLength(0);
     expect(callsTo(`${edition.id}.json`)).toHaveLength(0);
+  });
+
+  it.each([false, true])("recovers through the homepage when the most recent archive file failed (English=%s)", async english => {
+    const search = english ? "lang=en" : "edition=" + edition.id;
+    history.replaceState(null, "", "?" + search + "&q=Steam&month=2026-09#archive");
+    const otherwise = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("locales/en/index.json")) return json({
+        schemaVersion: 1, locale: "en", latestAvailableEditionId: edition.id,
+        editions: [{ editionId: edition.id, status: "available", archiveTitle: "Latest" }],
+      });
+      if (url.endsWith(edition.id + ".json")) return new Response(null, { status: 503 });
+      return otherwise(input, init);
+    });
+    await mount(english);
+    const link = new URL(container.querySelector<HTMLAnchorElement>(".r-recovery-actions a")!.href);
+    expect(link.searchParams.has("edition")).toBe(false);
+    expect(link.searchParams.has("lang")).toBe(false);
+    expect(link.searchParams.get("q")).toBe("Steam");
+    expect(link.searchParams.get("month")).toBe("2026-09");
+    expect(link.hash).toBe("#archive");
   });
 
   it("does not follow an English home pointer without an available index entry", async () => {

@@ -1,10 +1,13 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+import { preload } from "react-dom";
+import { readerCover } from "./lib/reader-cover";
 // Keep web font URLs out of the standalone, offline weekly export.
 import "./press/type/fonts.css";
 import "./reading.css";
 import { LoadingPage } from "./components/EditionLoading";
 import { readingHref, readingLanguageHref } from "./lib/reading";
+import { atEditionTop } from "./lib/reader-location";
 import { storedAccent, storedTheme } from "./lib/reading-preferences";
 
 const params = new URLSearchParams(window.location.search);
@@ -55,7 +58,21 @@ function RouteRecovery() {
 
 const failedImport = () => ({ default: RouteRecovery });
 const WeeklyApp = React.lazy(() => import("./weekly/WeeklyApp").catch(failedImport));
-const ReadingApp = React.lazy(() => import("./ReadingApp").catch(failedImport));
+const ReadingApp = React.lazy(() => {
+  const reader = import("./ReadingApp");
+  // Give the reader code a head start, then overlap the cover with the
+  // remaining modules. Other routes need their own issue or section first.
+  const home = !english && !params.has("edition") && !params.has("catchup") && !params.has("q");
+  if (readerCover && home && atEditionTop(window.location)) {
+    preload(readerCover.href, {
+      as: "image",
+      fetchPriority: "low",
+      imageSrcSet: readerCover.sources?.srcSet,
+      imageSizes: readerCover.sources?.sizes,
+    });
+  }
+  return reader.catch(failedImport);
+});
 const App = React.lazy(() => import("./App").catch(failedImport));
 const EnglishApp = React.lazy(() => import("./EnglishApp").catch(failedImport));
 

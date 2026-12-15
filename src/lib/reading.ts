@@ -20,10 +20,11 @@ export function readingHref(editionId?: string, entryId?: string, english = fals
 }
 
 // Retain the reader's filters and the already-encoded fragment across language changes.
-export function readingLanguageHref(location: URL, editionId: string | undefined, english: boolean) {
+// An explicit null selects the unpinned homepage when an archive file fails.
+export function readingLanguageHref(location: URL, editionId: string | null | undefined, english: boolean) {
   const params = new URLSearchParams(location.search);
   const current = params.get("edition");
-  const target = editionId ?? current;
+  const target = editionId === undefined ? current : editionId;
   const valid = validEditionId(target);
   params.set("view", "reading");
   if (valid) params.set("edition", target);

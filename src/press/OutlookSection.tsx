@@ -61,33 +61,79 @@ function SourceStatus({ row }: { row: OutlookSource }) {
 
 type Open = (ref: string, trigger: HTMLButtonElement) => void;
 
-function Citations({ sources, refs, open, imageRef }: { sources: Sources; refs: string[]; open: Open; imageRef?: string }) {
+type OpenOriginal = React.MouseEventHandler<HTMLAnchorElement>;
+
+function SourceLinks({ item, image }: { item: OutlookSource; image?: ImageAsset }) {
+  return item.links.map((link, index) => (
+    <a key={link.url + index} href={link.url} target="_blank" rel="noreferrer">
+      {sourceLabel(link, image)}
+      <ArrowUpRight />
+    </a>
+  ));
+}
+
+interface CitationProps {
+  sources: Sources;
+  refs: string[];
+  open: Open;
+  read?: OpenOriginal;
+  imageRef?: string;
+  image?: ImageAsset;
+}
+
+// The daily reader can open the actual story directly. Keep the excerpt
+// sheet for standalone use, confirmed dates and saved citation entries.
+function Citations({ sources, refs, open, read, imageRef, image }: CitationProps) {
   return (
     <ul className="o-citations">
       {[...new Set(refs)].map((id) => {
         const row = sources[id];
+        const date = <time dateTime={row.day}>{row.day.replaceAll("-", ".")}</time>;
+        const title = (
+          <>
+            <strong>
+              <Headline text={row.headline} />
+            </strong>
+            <CaretRight />
+          </>
+        );
         return (
           <li key={id}>
-            <button data-citation={id} onClick={(event) => open(id, event.currentTarget)} aria-haspopup="dialog">
-              <span>
-                <time dateTime={row.day}>{row.day.replaceAll("-", ".")}</time>
-                {row.links[0]?.label}
-                <SourceStatus row={row} />
-                {id === imageRef && <span>图源</span>}
-              </span>
-              <strong>
-                <Headline text={row.headline} />
-              </strong>
-              <CaretRight />
-            </button>
+            {read ? (
+              <>
+                <div className="o-attribution">
+                  {date}
+                  <SourceLinks item={row} image={id === imageRef ? image : undefined} />
+                  <SourceStatus row={row} />
+                </div>
+                <a
+                  className="o-report"
+                  data-citation={id}
+                  href={withArchiveFilters(row.href, new URLSearchParams(window.location.search))}
+                  onClick={read}
+                  aria-haspopup="dialog"
+                >
+                  {title}
+                </a>
+                {row.excerpt && !row.headline.includes(row.excerpt) && <blockquote>{row.excerpt}</blockquote>}
+              </>
+            ) : (
+              <button data-citation={id} onClick={(event) => open(id, event.currentTarget)} aria-haspopup="dialog">
+                <span>
+                  {date}
+                  {row.links[0]?.label}
+                  <SourceStatus row={row} />
+                  {id === imageRef && <span>图源</span>}
+                </span>
+                {title}
+              </button>
+            )}
           </li>
         );
       })}
     </ul>
   );
 }
-
-type OpenOriginal = React.MouseEventHandler<HTMLAnchorElement>;
 
 function SourceReader({
   item,
@@ -113,12 +159,7 @@ function SourceReader({
           </h2>
           {item.excerpt && !item.headline.includes(item.excerpt) && <blockquote className="r-summary">{item.excerpt}</blockquote>}
           <div className="o-source-links">
-            {item.links.map((link, i) => (
-              <a key={link.url + i} href={link.url} target="_blank" rel="noreferrer">
-                {sourceLabel(link, image)}
-                <ArrowUpRight />
-              </a>
-            ))}
+            <SourceLinks item={item} image={image} />
           </div>
           <a className="o-original" href={href} onClick={onOpenStory} aria-haspopup={onOpenStory ? "dialog" : undefined}>
             打开原期报道
@@ -179,11 +220,13 @@ function Review({
   review,
   story,
   open,
+  read,
   href,
 }: {
   review: OutlookReview;
   story: Outlook;
   open: Open;
+  read?: OpenOriginal;
   href: (end: string) => string;
 }) {
   return (
@@ -233,12 +276,12 @@ function Review({
                   {check && check.refs.length > 0 && (
                     <>
                       <h5>核查报道</h5>
-                      <Citations sources={review.sources} refs={check.refs} open={open} />
+                      <Citations sources={review.sources} refs={check.refs} open={open} read={read} />
                       <h5>原预测</h5>
                     </>
                   )}
                   <Reasons forecast={forecast} until={until} />
-                  <Citations sources={review.sources} refs={forecast.refs} open={open} />
+                  <Citations sources={review.sources} refs={forecast.refs} open={open} read={read} />
                   {original}
                 </Disclosure>
               </>
@@ -261,12 +304,12 @@ function Review({
           <p>{update.body}</p>
           {update.unknown && <p>{update.unknown}</p>}
           <Disclosure label={previousEnd === story.end ? "后续来源" : "前情与来源"} subject={update.title}>
-            <Citations sources={review.sources} refs={update.refs} open={open} />
+            <Citations sources={review.sources} refs={update.refs} open={open} read={read} />
             {previousEnd !== story.end && (
               <>
                 <h5>{original.title}</h5>
                 <p>{original.body}</p>
-                <Citations sources={review.sources} refs={original.refs} open={open} />
+                <Citations sources={review.sources} refs={original.refs} open={open} read={read} />
               </>
             )}
           </Disclosure>
@@ -306,7 +349,7 @@ function useCitationHistory(
   initial: CitationEntry | null
 ) {
   const reader = useRef(o);
-  const trigger = useRef<{ button: HTMLButtonElement; top?: number; url: string } | null>(null);
+  const trigger = useRef<{ button: HTMLElement; top?: number; url: string } | null>(null);
   const closing = useRef(false);
   const [pending, restore] = useState(initial);
 
@@ -320,6 +363,14 @@ function useCitationHistory(
       closing.current = false;
       const entry = currentCitation();
       restore(entry);
+      // Forward may reopen a daily story after its source panel was closed.
+      // Rebuild that panel behind the story before focus returns to the row.
+      const background = window.history.state?.readingBackground;
+      if (!entry && background?.document === performance.timeOrigin) {
+        const id = background.opener?.section;
+        const panel = id === "o-review" ? "review" : id === "o-sources" ? "sources" : null;
+        if (panel && panel !== reader.current.panel) reader.current.toggle(panel);
+      }
       if (entry || !reader.current.source) return;
       reader.current.close();
       const origin = trigger.current;
@@ -371,7 +422,7 @@ function useCitationHistory(
     const inReview = !pending.schedule && pending.panel === "review";
     if (inReview && !o.review.data) return;
     const host = pending.schedule || !pending.panel ? ".o-schedule" : "#o-" + pending.panel;
-    const buttons = section.current!.querySelectorAll<HTMLButtonElement>(host + " [data-citation]");
+    const buttons = section.current!.querySelectorAll<HTMLElement>(host + " [data-citation]");
     const indexed = buttons[pending.index ?? -1];
     const button =
       indexed?.dataset?.citation === pending.id ? indexed : [...buttons].find((el) => el.dataset.citation === pending.id);
@@ -691,6 +742,8 @@ export function OutlookSection({ english, reader, onWeekChange, onOpenStory }: O
                     refs={Object.keys(story.sources)}
                     sources={story.sources}
                     open={open}
+                    read={onOpenStory}
+                    image={story.lead.image}
                     imageRef={imageRef ?? undefined}
                   />
                   <div className="o-credit">
@@ -712,7 +765,7 @@ export function OutlookSection({ english, reader, onWeekChange, onOpenStory }: O
             <div id="o-review" aria-labelledby="o-review-toggle" role="region" className="o-panel" hidden={panel !== "review"}>
               {panel === "review" &&
                 (review.data ? (
-                  <Review review={review.data} story={story} open={open} href={href} />
+                  <Review review={review.data} story={story} open={open} read={onOpenStory} href={href} />
                 ) : review.status === "error" ? (
                   <Retry
                     message="回看暂时无法读取。"

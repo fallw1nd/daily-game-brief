@@ -83,11 +83,27 @@ describe("edition and story lookup", () => {
     expect(match.querySelector("mark")?.textContent).toBe("Steam");
     const original = index.entries.find(item => item.entryId === "2026-08-31-daily-news-2")!;
     expect(match.querySelector("h3")?.textContent).toBe(original.headline);
-    expect(match.querySelector("p")?.textContent).toBe(original.summary);
+    expect(match.querySelector("p")).toBeNull();
+    expect(match.textContent).not.toContain(original.summary);
     await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="清除搜索"]')!.click());
     expect(document.activeElement).toBe(document.querySelector("input"));
     expect(rows()).toHaveLength(18);
     expect(window.location.search).toBe("?month=2026-08&editions=18");
+  });
+
+  it("distinguishes identical early headlines using their published subject, including in terse results", async () => {
+    const headline = "Nintendo Switch版今日计划发售";
+    const names = ["沼泽微光（Mireglow，暂译）", "恐怖监狱：逃脱（Horror Prison: Escape，暂译）"];
+    const entries = names.map((titleZhCn, i) => ({
+      ...index.entries[i], editionId: "2026-08-22-am", headline, titleZhCn, titleStatus: "provisional_translation" as const,
+    }));
+    await render("?q=Nintendo+Switch", false, { ...index, entries });
+    expect([...results()].map(row => row.querySelector("h3")?.textContent)).toEqual(names.map(name => name + " " + headline));
+    for (const row of results()) {
+      expect(row.querySelector("mark")?.textContent).toBe("Nintendo Switch");
+      expect(row.textContent?.match(/暂译/g)).toHaveLength(1);
+      expect(row.querySelector("p")).toBeNull();
+    }
   });
 
   it("records keyboard focus even for nonzero link click counts, leaving modified clicks alone", async () => {
@@ -165,6 +181,61 @@ describe("edition and story lookup", () => {
     expect(document.querySelector("input")?.value).toBe("NO.018");
   });
 
+  it("finds unpadded numbers and keeps keyword hits, paging and edition links independent", async () => {
+    const data = { ...index, entries: Array.from({ length: 16 }, (_, i) => ({
+      ...index.entries[0], entryId: "test-" + i, headline: "18 levels",
+    })) };
+    const onRead = vi.fn<NonNullable<Overrides["onRead"]>>(event => event.preventDefault());
+    await render("?q=18", false, data, { onRead });
+    expect(document.querySelector(".r-result-count")?.textContent).toBe("1 期 · 16 条新闻");
+    expect(rows()[0].href).toContain("2026-08-29-pm");
+    document.addEventListener("click", event => event.preventDefault(), { once: true });
+    await act(async () => rows()[0].click());
+    expect(onRead).not.toHaveBeenCalled();
+    expect(history.state.readingSearch.href).toBe(rows()[0].href);
+    await act(async () => button("显示更多结果").click());
+    expect(document.activeElement).toBe(results()[12]);
+    await act(async () => results()[12].click());
+    expect(onRead).toHaveBeenCalledOnce();
+  });
+
+  it("keeps 007 a game search and leaves the zero-padded issue to an explicit number", async () => {
+    const data = { ...index, entries: [{ ...index.entries[0], headline: "007 First Light" }] };
+    await render("?q=007", false, data);
+    expect(rows()).toHaveLength(0);
+    expect(results()[0].querySelector("mark")?.textContent).toBe("007");
+  });
+
+  it("finds both editions on a short date and never merges different years", async () => {
+    const older = { ...editions.find(item => item.id === "2026-08-29-am")!, id: "2025-08-29-daily", date: "2025-08-29" };
+    await render("?q=8.29", false, { ...index, entries: [] }, { editions: [...editions, older] });
+    expect(rows()).toHaveLength(3);
+    expect(rows()[0].href).toContain("2026-08-29-pm");
+    expect(rows()[1].href).toContain("2026-08-29-am");
+    expect(rows()[2].href).toContain("2025-08-29-daily");
+  });
+
+  it("keeps missing translations out of normal browsing and offers the original on an exact lookup", async () => {
+    const am = editions.find(item => item.id === "2026-08-29-am")!;
+    const pm = editions.find(item => item.id === "2026-08-29-pm")!;
+    const options = {
+      english: true, editions: [{ ...am, archiveTitle: "AM | Available" }], canonicalEditions: [am, pm],
+    };
+    await render("?q=2026-08-29", true, index, options);
+    expect(rows()).toHaveLength(2);
+    expect(rows()[0].textContent).toContain("Read in Chinese");
+    expect(rows()[0].href).toContain("2026-08-29-pm");
+    expect(rows()[0].href).not.toContain("lang=en");
+    expect(rows()[0].getAttribute("hreflang")).toBe("zh-CN");
+    expect(rows()[0].querySelector("strong")?.lang).toBe("zh-CN");
+    expect(rows()[1].href).toContain("2026-08-29-am&lang=en");
+    expect(rows()[1].textContent).toContain("Available");
+    expect(rows()[1].textContent).not.toContain("Chinese");
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Clear search"]')!.click());
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].href).toContain("2026-08-29-am&lang=en");
+  });
+
   it("does not write a cross-page bookmark for an in-place story or intercept modified links", async () => {
     const onRead = vi.fn<NonNullable<Overrides["onRead"]>>(event => event.preventDefault());
     await render("?q=Steam", false, index, { onRead });
@@ -187,6 +258,36 @@ describe("edition and story lookup", () => {
     expect(button("重试归档目录")).toBeDefined();
   });
 
+  it("waits for a numbered issue after the news index returns no matches", async () => {
+    const data = { ...index, entries: [] };
+    await render("?q=18", false, data, { editions: [], manifestState: "loading" });
+    expect(document.getElementById("archive")?.getAttribute("aria-busy")).toBe("true");
+    expect(document.body.textContent).not.toContain("暂无可搜索");
+    const field = document.querySelector("input")!;
+    field.focus();
+    await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    await act(async () => root.render(<Reader error={false} data={data} />));
+    expect(document.activeElement).toBe(rows()[0]);
+    expect(rows()[0].textContent).toContain("NO.018");
+  });
+
+  it("keeps partial numeric matches and retries the failed source independently", async () => {
+    const retryManifest = vi.fn();
+    const data = { ...index, entries: [{ ...index.entries[0], headline: "18 levels" }] };
+    await render("?q=18", false, data, { editions: [], manifestState: "error", retryManifest });
+    expect(results()[0].textContent).toContain("18 levels");
+    expect(document.querySelector(".r-result-count")?.textContent).toContain("1 条新闻 · 归档目录");
+    await act(async () => button("重试归档目录").click());
+    expect(retryManifest).toHaveBeenCalledOnce();
+    expect(retry).not.toHaveBeenCalled();
+    await render("?q=18", true, data, { retryManifest });
+    expect(rows()[0].textContent).toContain("NO.018");
+    expect(document.querySelector(".r-result-count")?.textContent).toContain("1 期 · 新闻搜索");
+    await act(async () => button("重新加载").click());
+    expect(retryManifest).toHaveBeenCalledOnce();
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
   it.each([true, false])("uses a single Enter while the index is pending, only with input focus (%s)", async keepFocus => {
     await render("?q=Steam", false, index, { searchIndex: undefined });
     const field = document.querySelector("input")!;
@@ -196,6 +297,20 @@ describe("edition and story lookup", () => {
     if (!keepFocus) other.focus();
     await act(async () => root.render(<Reader error={false} data={index} />));
     expect(document.activeElement).toBe(keepFocus ? results()[0] : other);
+  });
+
+  it("honours Enter on slow cross-month queries, including after a keyboard retry", async () => {
+    const data = { ...index, entries: [{ ...index.entries[0], headline: "Outside the month" }] };
+    await render("?month=2026-08&q=outside", false, data, { searchIndex: undefined });
+    const field = document.querySelector("input")!;
+    field.focus();
+    await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    await act(async () => root.render(<Reader error={true} data={data} />));
+    expect(document.activeElement).toBe(button("重新加载"));
+    await act(async () => button("重新加载").click());
+    expect(document.activeElement).toBe(document.getElementById("archive"));
+    await act(async () => root.render(<Reader error={false} data={data} />));
+    expect(document.activeElement).toBe(button("查看全部月份的 1 条新闻"));
   });
 
   it("clears a query on Escape without cancelling composition or changing the selected month", async () => {
@@ -274,9 +389,36 @@ it("identifies reported rumors and provisional names without downgrading the pub
   expect(results()[0].querySelector(".r-archive-meta")?.textContent).toContain("传闻 · 媒体报道");
   expect(results()[0].querySelectorAll(".r-warning")).toHaveLength(2);
   expect(results()[0].querySelector("h3")?.textContent).toBe("Story");
-  expect(results()[0].querySelector("p")?.textContent).toBe(item.summary);
+  expect(results()[0].querySelector("p")).toBeNull();
 });
 
+it("shows the actual title for a reviewed alias and the published platform spelling", async () => {
+  const entry = {
+    ...index.entries[0], headline: "《侠盗猎车手VI》公布", titleKey: "grand-theft-auto-vi", titleZhCn: "侠盗猎车手VI",
+    titleEn: "Grand Theft Auto VI", platforms: ["Nintendo Switch 2"],
+  };
+  await render("?q=GTA+6", false, { ...index, entries: [entry] });
+  expect(results()[0].querySelector("h3 mark")?.textContent).toBe("侠盗猎车手VI");
+  expect(results()[0].querySelector("h3")?.textContent).toBe(entry.headline);
+  const field = document.querySelector("input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Switch2");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(results()[0].querySelector("small mark")?.textContent).toBe("Switch 2");
+  expect(results()[0].querySelector("p")).toBeNull();
+});
+
+it("shows a late summary-only match in context without clipping or replacing graphemes", async () => {
+  const summary = "背景如故。".repeat(40) + "原文中的Ｏﬃce  Cafe\u0301只提到一次。" + "另一段。".repeat(30);
+  const item = { ...index.entries[0], headline: "报道", summary };
+  await render("?q=office+caf%C3%A9", false, { ...index, entries: [item] });
+  const snippet = results()[0].querySelector("p")!;
+  expect(snippet.textContent).toContain("原文中的Ｏﬃce  Cafe\u0301只提到一次");
+  expect(snippet.querySelector("mark")?.textContent).toBe("Ｏﬃce  Cafe\u0301");
+  expect(snippet.textContent!.length).toBeLessThan(70);
+  expect(item.summary).toBe(summary);
+});
 
 it("maps a ligature even when folding and space removal cancel out in the overall text length", async () => {
   const item = { ...index.entries[0], headline: "ﬃ   test", summary: "Original" };

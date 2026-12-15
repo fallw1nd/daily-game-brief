@@ -7,6 +7,7 @@ import type {
   SectionKey,
 } from "../types";
 import { matchesEditionDate } from "./edition-order";
+import { searchKeyword, topicKey } from "./catchup";
 
 export function entriesForSection(
   entries: BriefEntry[],
@@ -280,5 +281,6 @@ export function searchArchiveEntries(
   const term = normalizeArchiveText(query).trim();
   if (!term || term.includes(fieldBoundary)) return [];
 
-  return entries.filter(entry => searchableFields(entry).includes(term));
+  const { spelling, topic } = searchKeyword(term);
+  return entries.filter(entry => spelling(searchableFields(entry)) || (topic && topicKey(entry) === topic));
 }

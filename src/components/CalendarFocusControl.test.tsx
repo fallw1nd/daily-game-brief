@@ -44,15 +44,18 @@ describe("calendar focus", () => {
     const manifest = { schemaVersion: 1, updatedAt: "now", latest: "latest", editions: [] } as BriefManifest;
     await act(async () => root.render(<ReadingApp initialEdition={edition} initialManifest={manifest} />));
     expect(document.querySelectorAll(".r-calendar-item")).toHaveLength(1);
+    expect(document.querySelector(".r-release-date")?.textContent).toContain("重点");
     expect(document.querySelector(".r-release-index")).toBeNull();
     const toggle = document.querySelector<HTMLButtonElement>(".calendar-focus-control button")!;
     expect(toggle.textContent).toContain("查看全部 2 项");
     await act(async () => toggle.click());
     expect(document.querySelectorAll(".r-calendar-item")).toHaveLength(2);
+    expect(document.querySelectorAll(".r-release-date > span")).toHaveLength(1);
     expect(toggle.textContent).toContain("只看重点 1 项");
     await act(async () => root.render(<ReadingApp initialEdition={{ ...edition, id: "archive" }} initialManifest={manifest} />));
     expect(document.querySelectorAll(".r-calendar-item")).toHaveLength(2);
     expect(document.querySelector(".calendar-focus-control")).toBeNull();
+    expect(document.querySelector(".r-release-date")?.textContent).not.toContain("重点");
   });
 
   it("renders all cards once when none are featured, with no empty filter state to toggle into", async () => {
@@ -126,12 +129,14 @@ describe("calendar focus", () => {
     }
   });
 
-  it("preserves the open evidence, DOM identity and focus when a delayed manifest filters the linked card", async () => {
+  it.each([2, 14])("preserves a linked card's evidence, DOM identity and focus when a late manifest filters %i cards", async (count) => {
     const prior = location.href;
     const state = history.state;
-    const rows = [items[0], { ...items[1], note: "已公布日期" }];
+    const rows = [items[0], { ...items[1], note: "已公布日期" }, ...Array.from({ length: count - 2 }, (_, i) => ({
+      ...items[1], id: "other-" + i, title: { ...items[1].title, title_key: "other-" + i },
+    }))];
     const edition = { ...fixture, id: "latest", upcoming: rows } as BriefEdition;
-    Object.assign(metadata, valid());
+    Object.assign(metadata, valid(), { snapshot: calendarSnapshot(rows) });
     const positionSection = vi.fn();
     function Pinned({ latest }: { latest?: string }) {
       const focus = useCalendarFocus(rows, edition.id, latest);
@@ -142,9 +147,12 @@ describe("calendar focus", () => {
       history.replaceState(null, "", "?edition=latest#release-1");
       await act(async () => root.render(<Pinned />));
       const summary = document.querySelector<HTMLElement>("#release-1 summary")!;
+      expect(summary.closest("[hidden]")).toBeNull();
       summary.focus();
       await act(async () => summary.click());
       await act(async () => root.render(<Pinned latest="latest" />));
+      expect(document.querySelector(".r-calendar-day")).toBeNull();
+      expect(document.querySelectorAll(".r-calendar-item")).toHaveLength(count);
       expect(document.querySelector("#release-1 details[open] summary")).toBe(summary);
       expect(document.activeElement).toBe(summary);
       expect(document.querySelector(".calendar-focus-control button")?.getAttribute("aria-expanded")).toBe("true");

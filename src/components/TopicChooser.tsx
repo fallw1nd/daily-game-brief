@@ -58,11 +58,17 @@ export function TopicChooser({ ref, stories, topics, counts, topic, english, onC
   const [start, setStart] = useState(0);
   const examples = useMemo(() => topicExamples(topics, stories), [topics, stories]);
   const find = useMemo(() => createTopicFinder(stories), [stories]);
+  // Start with topics that have reports in this window. Equal counts keep
+  // the overall index order, including searchable topics outside the window.
+  const ranked = useMemo(
+    () => [...topics].sort((a, b) => (counts.get(b.key) ?? 0) - (counts.get(a.key) ?? 0)),
+    [topics, counts]
+  );
   const options = useMemo(() => {
-    if (!query.trim()) return topics;
+    if (!query.trim()) return ranked;
     const keys = find(query);
-    return topics.filter(({ key }) => keys.has(key));
-  }, [topics, find, query]);
+    return ranked.filter(({ key }) => keys.has(key));
+  }, [ranked, find, query]);
   const total = options.length;
   const end = Math.min(start + 2 * batch, total);
   const expanded = open && total > 0;

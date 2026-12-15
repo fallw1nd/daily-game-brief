@@ -99,6 +99,24 @@ describe("reader navigation", () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  it("reflects the chosen heading when a short archive leaves two anchors at the same scroll position", async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => frames.push(fn));
+    vi.stubGlobal("innerHeight", 1200);
+    vi.stubGlobal("scrollY", 1600);
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(2800);
+    await mount();
+    for (const [id, y] of [["#upcoming", -200], ["#outlook", 220], ["#archive", 720]] as const) {
+      vi.spyOn(get(id), "getBoundingClientRect").mockReturnValue(new DOMRect(0, y, 900, 400));
+    }
+    for (const [hash, tab] of [["#archive", "往期"], ["#outlook", "风向"], ["#outlook-2026-12-06", "风向"], ["#archive", "往期"]]) {
+      history.replaceState(null, "", hash);
+      await change(new HashChangeEvent("hashchange"));
+      await act(async () => frames.shift()!(1));
+      expect(get("nav [aria-current]").textContent).toBe(tab);
+    }
+  });
+
   it("writes progress only on the indicator and coalesces scroll events", async () => {
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => frames.push(fn));

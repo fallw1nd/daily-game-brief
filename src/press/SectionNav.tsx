@@ -57,14 +57,29 @@ export function SectionNav({
       const ratio = remaining > 0 ? Math.min(1, Math.max(0, window.scrollY / remaining)) : 0;
       if (!catchupOpen) {
         // A non-sticky header has already left the screen in landscape.
-        const threshold = Math.min(window.innerHeight * 0.45, Math.max(0, header.getBoundingClientRect().bottom) + 34);
+        const inset = Math.max(0, header.getBoundingClientRect().bottom);
+        const threshold = Math.min(window.innerHeight * 0.45, inset + 34);
         const top = archive?.getBoundingClientRect().top ?? Infinity;
+        const weekly = outlook?.getBoundingClientRect().top ?? Infinity;
+        const releases = calendar?.getBoundingClientRect().top ?? Infinity;
+        const end = remaining > 0 && window.scrollY >= remaining - 1;
+        // A short filtered archive can leave two headings at the very same
+        // scroll position. Honour the chosen heading if it cannot move any
+        // higher. A weekly Back traversal may also restore a shorter page.
+        const clamped = (y: number, section: Element | null) =>
+          y >= inset && y < window.innerHeight &&
+          (end || (document.activeElement === section && y - (remaining - window.scrollY) >= inset));
+        const { hash } = window.location;
         archiveOffset.current = top <= threshold ? top : null;
-        if (top <= threshold || (remaining > 0 && window.scrollY >= remaining - 1 && top < innerHeight)) {
-          setActive("archive");
-        } else if (outlook && outlook.getBoundingClientRect().top <= threshold) {
+        if (outlookDate(hash) !== null && clamped(weekly, outlook)) {
           setActive("outlook");
-        } else if (calendar && calendar.getBoundingClientRect().top <= threshold) {
+        } else if (hash === "#upcoming" && clamped(releases, calendar)) {
+          setActive("upcoming");
+        } else if (top <= threshold || (end && top < window.innerHeight)) {
+          setActive("archive");
+        } else if (weekly <= threshold) {
+          setActive("outlook");
+        } else if (releases <= threshold) {
           setActive("upcoming");
         } else {
           setActive("content");
@@ -83,6 +98,8 @@ export function SectionNav({
     measure();
     window.addEventListener("scroll", schedule, { passive: true });
     window.addEventListener("resize", schedule);
+    window.addEventListener("hashchange", schedule);
+    page.addEventListener("focusin", schedule);
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
     for (const item of [page, header, calendar, outlook, archive]) {
       if (item) observer?.observe(item);
@@ -90,6 +107,8 @@ export function SectionNav({
     return () => {
       window.removeEventListener("scroll", schedule);
       window.removeEventListener("resize", schedule);
+      window.removeEventListener("hashchange", schedule);
+      page.removeEventListener("focusin", schedule);
       cancelAnimationFrame(frame);
       observer?.disconnect();
       archiveOffset.current = null;

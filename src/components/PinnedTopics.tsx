@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { CaretDownIcon as CaretDown } from "@phosphor-icons/react/CaretDown";
 import { CheckIcon as Check } from "@phosphor-icons/react/Check";
 import { PushPinIcon as PushPin } from "@phosphor-icons/react/PushPin";
 import { XIcon as X } from "@phosphor-icons/react/X";
@@ -22,23 +23,26 @@ export function PinnedTopics({
 }) {
   const t = (zh: string, en: string) => (english ? en : zh);
   const [saved, setSaved] = useState(readPinnedTopics);
+  const [expandedFor, setExpandedFor] = useState<string | null>(null);
   const section = useRef<HTMLElement>(null);
   const removedFocusIndex = useRef<number | undefined>(undefined);
-  const addedFocus = useRef(false);
+  const actionFocus = useRef(false);
   const labels = useMemo(() => new Map(topics.map(({ key, label }) => [key, label])), [topics]);
 
   useLayoutEffect(() => {
-    if (addedFocus.current) {
-      addedFocus.current = false;
-      section.current?.querySelector<HTMLButtonElement>('.cu-pin-topic[aria-pressed="true"] + .cu-pin-remove')?.focus();
+    if (actionFocus.current) {
+      actionFocus.current = false;
+      section.current?.querySelector<HTMLButtonElement>('.cu-pin-action, .cu-pin-topic[aria-pressed="true"] + .cu-pin-remove')?.focus();
     }
     const index = removedFocusIndex.current;
     if (index === undefined) return;
     removedFocusIndex.current = undefined;
-    const buttons = section.current?.querySelectorAll<HTMLButtonElement>(".cu-pin-topic");
+    const buttons = section.current?.querySelectorAll<HTMLButtonElement>(
+      '.cu-pin-topic[aria-pressed="false"], .cu-pin-topic[aria-pressed="true"] + .cu-pin-remove'
+    );
     const target =
       buttons?.[Math.min(index, buttons.length - 1)] ??
-      section.current?.querySelector<HTMLButtonElement>(".cu-pins-heading button") ??
+      section.current?.querySelector<HTMLButtonElement>(".cu-pin-action") ??
       document.getElementById("cu-results-title");
     target?.focus();
   }, [saved.keys]);
@@ -57,29 +61,52 @@ export function PinnedTopics({
   }, []);
 
   if (!selected && !saved.keys.length) return null;
-  const pinned = Boolean(selected && saved.keys.includes(selected.key));
-  const action = t("设为常看主题", "Pin this topic");
+  const count = saved.keys.length;
+  const pinned = saved.keys.includes(activeTopic);
+  const full = count >= pinnedTopicsLimit;
+  // The timeline heading already names the current topic and gives its count.
+  // A missing-language pin still needs its label and a way to remove it.
+  const hasList = count > 0 && !(count === 1 && pinned && selected);
+  const foldable = count > 2 && (!activeTopic || !!selected);
+  const expanded = hasList && (!foldable || expandedFor === activeTopic);
+  const showAction = pinned ? !expanded : !!selected;
+  const local = saved.persistent ? t("仅保存在此浏览器", "Saved on this browser only") : undefined;
+  const action = pinned ? t("取消常看", "Unpin") : t("设为常看主题", "Pin this topic");
+  const caption = (
+    <>
+      <PushPin aria-hidden="true" />
+      {t("常看主题", "Pinned topics")}
+      <span>{count}</span>
+    </>
+  );
   return (
     <section ref={section} className="cu-pins" aria-labelledby="cu-pins-title">
       <div className="cu-pins-heading">
-        <h3 id="cu-pins-title" className={saved.keys.length ? undefined : "r-sr-only"}>
-          <PushPin aria-hidden="true" />
-          {t("常看主题", "Pinned topics")}
-          <span>
-            {saved.keys.length}/{pinnedTopicsLimit}
-          </span>
+        <h3 id="cu-pins-title" className={hasList ? undefined : "r-sr-only"} title={local}>
+          {foldable ? (
+            <button
+              className="cu-pins-toggle"
+              aria-controls="cu-pin-list"
+              aria-expanded={expanded}
+              onClick={() => setExpandedFor(expanded ? null : activeTopic)}
+            >
+              {caption}
+              <CaretDown aria-hidden="true" />
+            </button>
+          ) : caption}
         </h3>
-        {selected && !pinned && (
+        {showAction && (
           <button
-            className="cu-text-button"
-            aria-label={action + " · " + selected.label}
-            disabled={saved.keys.length >= pinnedTopicsLimit}
+            className="cu-text-button cu-pin-action"
+            aria-label={action + " · " + (selected?.label ?? activeTopic)}
+            title={local}
+            disabled={full && !pinned}
             onClick={(event) => {
-              addedFocus.current = event.currentTarget === document.activeElement;
-              setSaved(changePin(saved.keys, selected.key, false));
+              actionFocus.current = event.currentTarget === document.activeElement;
+              setSaved(changePin(saved.keys, activeTopic, pinned));
             }}
           >
-            {!saved.keys.length && <PushPin aria-hidden="true" />}
+            {!hasList && <PushPin aria-hidden="true" />}
             {action}
           </button>
         )}
@@ -95,9 +122,9 @@ export function PinnedTopics({
       <span hidden id="cu-pin-scope">
         {t("所选时间内的报道数", "Stories in the selected period")}
       </span>
-      {saved.keys.length > 0 && (
-        <ul>
-          {saved.keys.map((key, index) => {
+      {hasList && (
+        <ul id="cu-pin-list" hidden={!expanded}>
+          {expanded && saved.keys.map((key, index) => {
             const label = labels.get(key) ?? t(`当前语言未收录：${key}`, `Not indexed in this language: ${key}`);
             const count = counts.get(key) ?? 0;
             const active = activeTopic === key;
@@ -109,7 +136,10 @@ export function PinnedTopics({
                   aria-disabled={active || undefined}
                   tabIndex={active ? -1 : undefined}
                   aria-describedby="cu-pin-scope"
-                  onClick={active ? undefined : () => onChoose(key)}
+                  onClick={active ? undefined : () => {
+                    setExpandedFor(null);
+                    onChoose(key);
+                  }}
                 >
                   {active && <Check weight="bold" aria-hidden="true" />}
                   <span>{label}</span>
@@ -130,9 +160,8 @@ export function PinnedTopics({
           })}
         </ul>
       )}
-      {saved.persistent && saved.keys.length > 0 && <p>{t("仅保存在此浏览器", "Saved on this browser only")}</p>}
-      {saved.keys.length >= pinnedTopicsLimit && (
-        <p>{t("最多保留12个常看主题。移除一个后可继续添加。", "Keep up to 12 pinned topics. Remove one to add another.")}</p>
+      {full && selected && !pinned && (
+        <p>{t(`常看已满 ${pinnedTopicsLimit} 个，请先移除一个。`, `${pinnedTopicsLimit} pins saved. Remove one to pin another.`)}</p>
       )}
     </section>
   );

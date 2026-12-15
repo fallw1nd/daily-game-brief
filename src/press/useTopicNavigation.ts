@@ -48,7 +48,7 @@ export function useTopicNavigation(
 ) {
   const open = location.searchParams.get("catchup") === "1";
   const previous = useRef(open);
-  const pending = useRef<string | undefined>(undefined);
+  const pending = useRef<string | (() => void) | undefined>(undefined);
   const departure = useRef<(() => void) | null>(null);
   const saved = window.history.state?.readerOrigin as Origin | undefined;
   const origin = open && saved?.document === performance.timeOrigin ? saved : undefined;
@@ -84,7 +84,7 @@ export function useTopicNavigation(
     setLocation(url);
   }
 
-  function leave(target: string) {
+  function leave(target: string, onVisible?: () => void) {
     departure.current?.();
     if (target === "return" && origin && origin.depth > 0 && origin.depth < window.history.length) {
       window.history.go(-origin.depth);
@@ -92,7 +92,7 @@ export function useTopicNavigation(
     }
     const id = target === "return" ? "content" : target;
     const url = new URL(catchupExitHref(readerLocation.search, id), location);
-    pending.current = target;
+    pending.current = onVisible ?? target;
     const state = { ...window.history.state, catchupPosition: null, readingSearch: null };
     for (const key of ["readerOrigin", "readerPosition", "readingBackground", "outlookCitation"]) {
       delete state[key];
@@ -106,6 +106,7 @@ export function useTopicNavigation(
     previous.current = open;
     const target = pending.current;
     pending.current = undefined;
+    if (typeof target === "function") return target();
     if (target === "catchup") {
       window.scrollTo({ top: 0 });
       document.getElementById("cu-title")?.focus({ preventScroll: true });

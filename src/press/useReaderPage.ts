@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { fragment, primaryClick, readingRowShift } from "../lib/reader-location";
 import { useSectionPosition } from "./useSectionPosition";
 
@@ -6,7 +6,7 @@ interface Background {
   document: number;
   href: string;
   resumeAutoScroll?: boolean;
-  opener?: { href: string; top: number; section: string };
+  opener?: { href: string; top: number; section: string; occurrence?: number };
 }
 type Route = { location: URL; overlay?: URL; background?: Background };
 
@@ -37,6 +37,15 @@ export function useReaderPage() {
   }, []);
   const syncLocation = useCallback(() => setLocation(new URL(window.location.href)), [setLocation]);
 
+  useEffect(() => {
+    window.addEventListener("popstate", syncLocation);
+    window.addEventListener("hashchange", syncLocation);
+    return () => {
+      window.removeEventListener("popstate", syncLocation);
+      window.removeEventListener("hashchange", syncLocation);
+    };
+  }, [syncLocation]);
+
   const prior = useRef<Background | undefined>(undefined);
   useLayoutEffect(() => {
     const exited = prior.current;
@@ -48,14 +57,18 @@ export function useReaderPage() {
     // remembered opener. Restore the actual result, even after paging.
     const origin = document.getElementById(opener.section);
     if (!origin || origin.closest("[hidden]")) return;
-    const link = Array.from(origin.querySelectorAll("a")).find((item) => item.href === opener.href);
-    if (!link) return;
-    let restored = false;
+    let link: HTMLAnchorElement | undefined;
     return positionSection(opener.section, () => {
-      if (!link.isConnected || document.querySelector("dialog[open]")) return;
-      if (!restored) {
+      if (document.querySelector("dialog[open]")) return;
+      // A restored review can finish loading after the reader closes.
+      if (!link?.isConnected) {
+        const links = Array.from(origin.querySelectorAll("a"));
+        const matches = (item: HTMLAnchorElement) => item.href === opener.href;
+        link = opener.occurrence ? links.filter(matches)[opener.occurrence] : links.find(matches);
+        if (!link) return;
+        const detail = link.closest("details");
+        if (detail) detail.open = true;
         link.focus({ preventScroll: true });
-        restored = true;
       }
       // A native traversal may align #archive after the sheet is removed.
       // Keep the row in place, including while artwork above it settles.
@@ -90,9 +103,13 @@ export function useReaderPage() {
     if (fragment(page.overlay ?? page.location) === "edition-directory") {
       window.history.replaceState({ ...window.history.state, directoryItem: fragment(url) }, "");
     }
-    // The directory, topic timeline and weekly citations have their own bookmarks.
-    const section = link.closest(".r-story, .r-lead-grid, .r-showcase, #archive")?.id;
-    present(url, section ? { href: url.href, top: link.getBoundingClientRect().top, section } : undefined);
+    const origin = link.closest(".r-story, .r-lead-grid, .r-showcase, #archive, .o-panel");
+    // A single source may support more than one review. Return to exactly
+    // the link that was followed, even when an earlier disclosure is closed.
+    const occurrence = origin?.id === "o-review"
+      ? Array.from(origin.querySelectorAll("a")).filter((item) => item.href === url.href).indexOf(link)
+      : undefined;
+    present(url, origin?.id ? { href: url.href, top: link.getBoundingClientRect().top, section: origin.id, occurrence } : undefined);
   }
 
   function moveStory(id: string) {

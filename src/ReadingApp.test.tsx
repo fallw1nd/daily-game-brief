@@ -305,6 +305,15 @@ describe("reading sample", () => {
     expect(container.querySelector('.r-edition-line a')?.getAttribute("href")).toBe("#edition-directory");
     const editionBar = container.querySelector('.r-edition-bar')!;
     expect(editionBar.firstElementChild?.className).toBe('r-edition-line');
+    const directory = editionBar.querySelector(".r-contents")!;
+    expect(directory.querySelector("time")?.dateTime).toBe(edition.date);
+    expect(directory.querySelector(".r-contents-label")?.textContent).toBe("目录");
+    expect(directory.hasAttribute("aria-label")).toBe(false); // Keep the visible issue and label in reading order.
+    await act(async () => container.querySelector<HTMLButtonElement>(".r-menu-open")!.click());
+    expect(container.querySelectorAll('a[href="#edition-directory"]')).toHaveLength(1);
+    expect(container.querySelector(".r-menu-body .r-contents")).toBeNull();
+    expect(container.querySelector(".r-menu-body a")?.textContent).toContain("主题追踪");
+    await act(async () => container.querySelector<HTMLButtonElement>(".r-sheet-close")!.click());
     expect(editionBar.querySelectorAll('.cu-entry a')).toHaveLength(1);
     expect(editionBar.querySelector('.r-weekly-link')).toBeNull();
     expect(editionBar.querySelector('nav a[href="#outlook"]')?.textContent).toBe('风向');
@@ -367,6 +376,15 @@ describe("reading sample", () => {
     expect(lead.getAttribute("loading")).toBe("eager");
     expect(lead.getAttribute("fetchPriority")).toBe("high");
     expect(lead.getAttribute("decoding")).toBe("async");
+  });
+
+  it.each(["#archive", "#outlook", "#upcoming"])("defers the offscreen cover on a direct %s visit", (section) => {
+    window.history.replaceState(null, "", section);
+    render();
+    const image = document.querySelector<HTMLImageElement>(".r-lead img")!;
+    expect(image.getAttribute("loading")).toBe("lazy");
+    expect(image.getAttribute("fetchPriority")).toBe("auto");
+    expect(image.src).toContain(readingLead(edition)!.images![0].url);
   });
 
   it("keeps icons decorative and outside keyboard order, with no text-glyph substitute", () => {
@@ -609,6 +627,29 @@ it.each([false, true])("moves keyboard focus when opening and closing catch-up (
     await followBack(() => close.click());
     expect(document.activeElement).toBe(container.querySelector(".cu-entry a"));
   }
+});
+
+it("moves from Topics to archive search without a second focus or scroll stop", async () => {
+  vi.spyOn(window, "requestAnimationFrame").mockReturnValue(0);
+  window.history.replaceState(null, "", "/daily-game-brief/?catchup=1&q=archive#catchup");
+  const container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(<ReadingApp initialEdition={edition} initialManifest={manifest} initialSearchIndex={search} />));
+  const archive = container.querySelector<HTMLElement>("#archive")!;
+  const input = archive.querySelector("input")!;
+  const focus = vi.spyOn(input, "focus");
+  const sectionFocus = vi.spyOn(archive, "focus");
+  archive.scrollIntoView = vi.fn(() => expect(archive.closest("[hidden]")).toBeNull());
+  const push = vi.spyOn(window.history, "pushState");
+  await act(async () => container.querySelector<HTMLButtonElement>(".r-find")!.click());
+  expect(push).toHaveBeenCalledOnce();
+  expect(window.location.hash).toBe("#archive");
+  expect(input.value).toBe("archive");
+  expect(document.activeElement).toBe(input);
+  expect(focus).toHaveBeenCalledOnce();
+  expect(sectionFocus).not.toHaveBeenCalled();
+  expect(archive.scrollIntoView).toHaveBeenCalledOnce();
 });
 
 it.each(["content", "upcoming", "archive"])("leaves catch-up for %s in a single history step and restores it on Back", async anchor => {
