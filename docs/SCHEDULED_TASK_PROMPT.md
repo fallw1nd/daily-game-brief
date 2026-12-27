@@ -22,6 +22,7 @@ The complete inherited calendar is in the pinned `calendarWork.pages` items with
 
 - Return one `include`/`exclude`/`needs_review` per packet item; add nothing outside the packet.
 - Follow `AGENTS.md` evidence thresholds. `official` needs primary evidence; two independent reliable sources are required only for `multi_source_verified`; `needs_review` requires a material blocker. Never invent a `requires_subject_identity` subject.
+- If an opened source explicitly discloses sponsored content, identify that source article as sponsored in both language summaries when included. Do not imply this Brief is sponsored, infer the sponsor, or change fact status solely from the disclosure.
 - For likely repeats, compare the policy, release/update date, and original announcement with the last three published Daily editions; exclude a later relay with no material new fact (cite the prior edition in the decision reason), but retain genuinely new details supported by the current packet. Archives are comparison context, never new packet evidence.
 - For disputes, separate attributed claims (including claim amounts) from confirmed filings, court findings and outcomes. Carry that attribution into both language headlines and summaries, or omit the amount if it cannot be independently confirmed.
 - Continuations preserve the edition, existing published content, issue/window, and scoped identities. News continuations cannot add calendar/showcase facts. Showcase completion follows `docs/SHOWCASE_RECOVERY.md`.
