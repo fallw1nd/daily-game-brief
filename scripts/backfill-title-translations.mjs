@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { refreshGeneratedEditorialAlts } from "./lib/media-alt.mjs";
+import { generatedEditorialAlt, refreshGeneratedEditorialAlts } from "./lib/media-alt.mjs";
 import { getRegisteredTitleTranslation, localizeRegisteredTitles } from "./lib/title-translations.mjs";
 
 const archiveRoot = "public/data/archive";
@@ -32,9 +32,18 @@ function backfillTitle(title, stats) {
   return true;
 }
 
+// A publisher-added subject prefix can precede an already localized title.
+// Collapse only an exact duplicate at the start of a newly backfilled headline.
+function collapseBackfilledSubjectPrefix(text, title, prefix = "") {
+  const subject = `《${title}》`;
+  if (!title || typeof text !== "string" || !text.startsWith(`${prefix}${subject}：${subject}`)) return text;
+  return prefix + text.slice(prefix.length + subject.length + 1);
+}
+
 function localizeEntry(entry, stats) {
   // A backfill fills missing structured names, not an unrestricted rewrite of
   // every historical headline. Preserve already translated editorial copy.
+  const oldGeneratedAlt = generatedEditorialAlt(entry);
   if (!backfillTitle(entry.title, stats)) return false;
   let changed = true;
   const registered = getRegisteredTitleTranslation(entry.title.title_key, entry.title.title_en);
@@ -44,7 +53,7 @@ function localizeEntry(entry, stats) {
     titleEn: entry.title.title_en,
     titleZhCn: entry.title.title_zh_cn,
   });
-  const next = localize(entry.headline);
+  const next = collapseBackfilledSubjectPrefix(localize(entry.headline), entry.title.title_zh_cn);
   if (next !== entry.headline) {
     entry.headline = next;
     stats.headlines += 1;
@@ -57,7 +66,10 @@ function localizeEntry(entry, stats) {
     stats.summaries += 1;
     changed = true;
   }
-  const imageAlts = refreshGeneratedEditorialAlts(entry, localize);
+  // Preserve custom captions. Recognize the exact previously generated alt even
+  // when the headline also had its redundant subject prefix removed.
+  const imageAlts = refreshGeneratedEditorialAlts(entry, (alt, subject) =>
+    alt === oldGeneratedAlt ? generatedEditorialAlt(entry) : localize(alt, subject));
   if (imageAlts) {
     stats.imageAlts += imageAlts;
     changed = true;
@@ -76,7 +88,9 @@ function backfillDocument(file, stats) {
   const lead = (document.entries || []).find((item) => item.id === document.leadEntryId);
   if (lead && filledEntryIds.has(lead.id) && document.archiveTitle) {
     const registered = getRegisteredTitleTranslation(lead.title.title_key, lead.title.title_en);
-    const next = localizeRegisteredTitles(document.archiveTitle, { translations: { subject: registered }, titleEn: lead.title.title_en, titleZhCn: lead.title.title_zh_cn });
+    const localized = localizeRegisteredTitles(document.archiveTitle, { translations: { subject: registered }, titleEn: lead.title.title_en, titleZhCn: lead.title.title_zh_cn });
+    const prefix = localized.match(/^(?:日报｜|早报｜|晚报｜)/)?.[0] || "";
+    const next = collapseBackfilledSubjectPrefix(localized, lead.title.title_zh_cn, prefix);
     if (next !== document.archiveTitle) { document.archiveTitle = next; stats.archiveTitles += 1; changed = true; }
   }
   if (changed) { fs.writeFileSync(file, `${JSON.stringify(document, null, 2)}\n`); stats.files += 1; }

@@ -64,4 +64,35 @@ describe("title backfill scope and idempotency", () => {
     expect(invoke()).toContain("0 title occurrence(s)");
     expect(await Promise.all(files.map(file => readFile(join(root, file), "utf8")))).toEqual(before);
   }));
+
+  it("removes an exact redundant subject only during a new title backfill", async () => fixture(async ({ put, get, invoke }) => {
+    const registered = { titleZhCn: "新作甲", titleZhStatus: "official_simplified", titleEnAliases: ["New Story A"] };
+    await put("config/title-translations.json", { ...registry, translations: { ...registry.translations, "new-story-a": registered } });
+    const title = { title_key: "new-story-a", title_en: "New Story A", title_zh_status: "unavailable" };
+    const headline = "《New Story A》：《新作甲》与《新作乙》共享世界观";
+    const entries = [
+      { id: "a", title: { ...title }, headline, summary: "《新作甲》和《新作乙》属于同一企划。", images: [
+        { kind: "editorial", alt: `New Story A：${headline}相关配图` },
+        { kind: "editorial", alt: "新作甲美术设定" },
+      ] },
+      { id: "b", title: { ...title }, headline: "《New Story A》：《新作甲2》公开新消息", summary: "保留不同作品名。", images: [] },
+      { id: "c", title: { ...title, title_zh_cn: "新作甲", title_zh_status: "official_simplified" }, headline: "《新作甲》：《新作甲》公开新消息", summary: "不得重写现有已翻译稿件。", images: [] },
+    ];
+    const edition = { id: "2026-12-27-daily", issueNumber: 139, leadEntryId: "a", archiveTitle: `日报｜${headline}`, entries, upcoming: [] };
+    const archive = "public/data/archive/2026/12/2026-12-27-daily.json";
+    await put(archive, edition); await put("public/data/latest.json", edition);
+    await put("public/data/manifest.json", { latest: edition.id, editions: [{ id: edition.id, issueNumber: 139, archiveTitle: edition.archiveTitle }] });
+    invoke();
+    const updated = await get(archive);
+    expect(updated.entries[0].headline).toBe("《新作甲》与《新作乙》共享世界观");
+    expect(updated.entries[0].images[0].alt).toBe("新作甲：《新作甲》与《新作乙》共享世界观相关配图");
+    expect(updated.entries[0].images[1]).toEqual(entries[0].images[1]);
+    expect(updated.entries[1].headline).toBe("《新作甲》：《新作甲2》公开新消息");
+    expect(updated.entries[2]).toEqual(entries[2]);
+    expect(updated.entries[0].summary).toBe(entries[0].summary);
+    expect(updated.archiveTitle).toBe("日报｜《新作甲》与《新作乙》共享世界观");
+    expect(await get("public/data/latest.json")).toEqual(updated);
+    expect((await get("public/data/manifest.json")).editions[0].archiveTitle).toBe(updated.archiveTitle);
+    expect(invoke()).toContain("0 title occurrence(s)");
+  }));
 });
