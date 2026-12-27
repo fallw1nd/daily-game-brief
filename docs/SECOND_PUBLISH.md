@@ -70,6 +70,12 @@
 - 每个新增 registry 项必须携带 `titleZhCn`、`titleZhStatus`、英文 aliases（如有）和证据；
 - workflow 合并 registry、执行 `titles:backfill`、完整 `npm run check`，再提交 `main`；主分支 push 触发正常 Pages 部署。
 
+### title_correction request（用户明确改定当前期及未来译名）
+
+- 仅用于用户明确批准改变原用户指定译名，且当前最新一期已出现该旧名；固定 `editionId`、`issueNumber`、唯一 `entryId`、`registryKey`、`expectedArchiveBlobSha`、`expectedRegistryBlobSha`、`expectedTitleZhCn`。新名称 `titleZhCn` 须有官方简中证据，以 `sourceUrl`、`sourceExcerpt`、`approvalNote`、`updatedAt` 留存批准及来源。使用 `schemaVersion:1, kind:"title_correction"`。
+- 走既有 Secondary title writer、trusted main、全量检查及 Pages；不运行全历史 backfill。仅改对应 registry 决定、当前一期绑定条目的简中名称、书名号内旧译名及精确自动配图说明；头条同步 archiveTitle、manifest、latest。先验证原名、明确身份、事实摘要与英文 overlay；残留旧名、过期 lease 或非最新期均停止。不改变其他期次、时间、来源、编号或日历。
+- 不是任意历史纠错入口，不用于定时编辑；并发 main 变化直接失败，不自动重试或覆盖用户未授权历史。
+
 ### media_repair request
 
 仅需重跑某期媒体时优先直接 dispatch 现有 `media-enrichment.yml`（`edition_id`，可选 `record_id`）。调用端只能推送分支、不能 dispatch 时，可使用同一 Secondary 入口；不新增媒体 writer、定时任务或凭据。

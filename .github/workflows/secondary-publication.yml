@@ -40,7 +40,7 @@ jobs:
           fi
           cp "$request_path" "$RUNNER_TEMP/secondary-request.json"
           kind="$(node -p "JSON.parse(require('fs').readFileSync('$RUNNER_TEMP/secondary-request.json','utf8')).kind || ''")"
-          if [ "$kind" != "edition" ] && [ "$kind" != "title_backfill" ] && [ "$kind" != "media_repair" ] && [ "$kind" != "archive_correction" ]; then
+          if [ "$kind" != "edition" ] && [ "$kind" != "title_backfill" ] && [ "$kind" != "media_repair" ] && [ "$kind" != "archive_correction" ] && [ "$kind" != "title_correction" ]; then
             echo "Unsupported secondary publication kind: $kind"
             exit 1
           fi
@@ -182,13 +182,17 @@ jobs:
             -f edition_id="$EDITION_ID" -f record_id="$RECORD_ID"
 
       - name: Merge verified title patch and backfill
-        if: steps.request.outputs.kind == 'title_backfill'
+        if: steps.request.outputs.kind == 'title_backfill' || steps.request.outputs.kind == 'title_correction'
         id: titles
         shell: bash
         run: |
           git checkout -B secondary-title-backfill origin/main
-          node scripts/apply-secondary-title-patch.mjs "$RUNNER_TEMP/secondary-request.json"
-          npm run titles:backfill
+          if [ "${{ steps.request.outputs.kind }}" = "title_correction" ]; then
+            node scripts/apply-current-title-correction.mjs "$RUNNER_TEMP/secondary-request.json" --apply
+          else
+            node scripts/apply-secondary-title-patch.mjs "$RUNNER_TEMP/secondary-request.json"
+            npm run titles:backfill
+          fi
           npm run check
           if git diff --quiet && git diff --cached --quiet; then
             echo "No title backfill changes were required."
@@ -203,7 +207,7 @@ jobs:
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
       - name: Deploy title backfill
-        if: steps.request.outputs.kind == 'title_backfill' && steps.titles.outputs.changed == 'true'
+        if: (steps.request.outputs.kind == 'title_backfill' || steps.request.outputs.kind == 'title_correction') && steps.titles.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
