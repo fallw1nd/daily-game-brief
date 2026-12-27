@@ -3,9 +3,10 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { selectEvidenceCandidates } from "./lib/evidence-budget.mjs";
 import { classifyEvidenceReadiness, resolveEvidencePublishedAt } from "./lib/evidence-readiness.mjs";
-import { decodeEntities, normalizeHeadline, stripHtml } from "./lib/news-pipeline.mjs";
+import { decodeEntities, stripHtml } from "./lib/news-pipeline.mjs";
 import { confirmedCompanySubject } from "./lib/company-subject.mjs";
 import { extractExplicitOfficialLinks } from "./lib/primary-resolver.mjs";
+import { evidenceText, MAX_EVIDENCE_CHARS } from "./lib/evidence-text.mjs";
 import { sourceVisiblePublishedAt } from "./lib/source-visible-time.mjs";
 
 const INPUT_PATH = resolve(process.env.NEWS_SHADOW_REPORT_PATH || "artifacts/news-shadow-report.json");
@@ -13,7 +14,6 @@ const OUTPUT_PATH = resolve(process.env.NEWS_EVIDENCE_PATH || "artifacts/news-ev
 const SOURCE_CONFIG_PATH = resolve("config/news-sources.json");
 const OFFICIAL_DOMAINS_PATH = resolve("config/official-domains.json");
 const MAX_HTML_BYTES = 3 * 1024 * 1024;
-const MAX_EVIDENCE_CHARS = 4000;
 const MAX_CANDIDATES = Number(process.env.EVIDENCE_CANDIDATE_LIMIT || 30);
 const USER_AGENT = "DailyGameBriefEvidenceBot/1.0 (+https://fallw1nd.github.io/daily-game-brief/)";
 
@@ -85,19 +85,6 @@ function metadata(html) {
   };
 }
 
-function evidenceText(html, candidate, meta) {
-  const body = html.replace(/<(script|style|svg|nav|footer|noscript)\b[\s\S]*?<\/\1>/gi, " ").replace(/<!--([\s\S]*?)-->/g, " ");
-  const paragraphs = [...body.matchAll(/<(?:p|h1|h2)\b[^>]*>([\s\S]*?)<\/(?:p|h1|h2)>/gi)]
-    .map((match) => stripHtml(match[1])).filter((text) => text.length >= 30 && text.length <= 1600);
-  const tokens = normalizeHeadline(candidate.subjectKey || candidate.headline).split(" ").filter((token) => token.length >= 3).slice(0, 8);
-  const relevant = paragraphs.filter((paragraph) => {
-    const normalized = normalizeHeadline(paragraph);
-    return tokens.some((token) => normalized.includes(token));
-  });
-  const selected = [...new Set([meta.description && stripHtml(meta.description), ...relevant.slice(0, 8), ...paragraphs.slice(0, 5)].filter(Boolean))];
-  return selected.join("\n").slice(0, MAX_EVIDENCE_CHARS);
-}
-
 function detectLanguage(text) {
   const sample = String(text || "").slice(0, 4000);
   const cjk = (sample.match(/[\u3400-\u9fff]/gu) || []).length;
@@ -151,7 +138,7 @@ const packages = await mapLimit(selectedCandidates, 3, async (candidate) => {
     try {
       const { html, finalUrl } = await fetchHtml(appearance.url);
       const meta = metadata(html);
-      const text = evidenceText(html, candidate, meta);
+      const text = evidenceText(html, candidate, meta, finalUrl);
       const kind = ["official", "event"].includes(source?.group) ? "primary" : source?.group === "media" ? "secondary" : "discovery";
       const primaryCandidates = kind === "primary" ? [] : extractExplicitOfficialLinks(html, finalUrl, officialDomains, 5);
       const independenceKey = source?.independenceKey || new URL(finalUrl).hostname;
