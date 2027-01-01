@@ -437,6 +437,32 @@ function xboxWireEditorialHero(pageUrl, html) {
   return heroes.length === 1 ? heroes[0] : null;
 }
 
+function fourGamerEditorialGallery(pageUrl, html, primaryImage) {
+  const page = new URL(pageUrl);
+  if (page.protocol !== "https:" || page.hostname !== "www.4gamer.net" ||
+      !/^\/games\/\d{3}\/G\d{6}\/\d{11}\/$/.test(page.pathname)) return [];
+  const candidates = [];
+  for (const tag of html.match(/<img\b[^>]*>/gi) || []) {
+    const attrs = tagAttributes(tag);
+    // Treat the gallery's literal path and dimensions as metadata, never
+    // execute the page's JavaScript. Match both the thumbnail and original.
+    const overlay = attrs.onclick?.match(/^return\s+OVERLAY_SS_open\(event,'([^']+)','(\d+)','(\d+)'\);?$/);
+    if (!overlay || !attrs.src || !attrs.alt?.startsWith("画像ギャラリー No.")) continue;
+    const [, path, width, height] = overlay;
+    if (+width < 320 || +height < 320 || +width / +height < 1.15) continue;
+    const file = path.startsWith(page.pathname + "SS/") ? path.slice(page.pathname.length + 3) : "";
+    if (!/^\d{3,}\.(?:jpe?g|png|webp)$/i.test(file)) continue;
+    let thumbnail;
+    try { thumbnail = new URL(attrs.src, page); } catch { continue; }
+    if (thumbnail.origin !== page.origin ||
+        thumbnail.pathname !== page.pathname + "TN/" + file) continue;
+    const original = new URL(path, page).href;
+    if (original !== primaryImage && !candidates.includes(original)) candidates.push(original);
+    if (candidates.length === 3) break;
+  }
+  return candidates;
+}
+
 async function discoverFromSource(source, record, { fetchPage = fetchLimited, kind = "editorial" } = {}) {
   if (source.imageUrl) {
     if (kind === "cover") throw new Error("cover image URL has no opened product page to confirm game identity");
@@ -473,6 +499,21 @@ async function discoverFromSource(source, record, { fetchPage = fetchLimited, ki
     // The article's own WordPress hero may be key art containing a title logo.
     const hero = xboxWireEditorialHero(result.url, result.bytes.toString("utf8"));
     if (hero) meta = { ...meta, ...hero };
+  }
+  if (kind === "editorial" && !source.webSearch &&
+      (source.kind === "primary" || source.kind === "secondary") &&
+      new URL(source.url).origin === new URL(result.url).origin &&
+      new URL(source.url).pathname === new URL(result.url).pathname) {
+    // 4Gamer social thumbnails can be undersized or portrait. Only try
+    // full-size static gallery images linked by this exact selected report.
+    const gallery = fourGamerEditorialGallery(result.url, result.bytes.toString("utf8"), meta.imageUrl);
+    if (gallery.length) {
+      if (meta.imageUrl) meta = { ...meta, fallbackImageUrls: gallery };
+      else {
+        const [imageUrl, ...fallbackImageUrls] = gallery;
+        meta = { ...meta, imageUrl, fallbackImageUrls, alt: "" };
+      }
+    }
   }
   if (!meta.imageUrl) throw new Error("no usable social image metadata");
   if (kind === "cover") {
@@ -532,8 +573,10 @@ async function downloadCandidate(candidate, kind, fetchImage = fetchLimited) {
     try {
       const result = await fetchImage(url, MAX_IMAGE_BYTES, "image/avif,image/webp,image/*");
       if (!result.contentType.startsWith("image/")) throw new Error(`not an image (${result.contentType})`);
+      const encoded = await encodeUnderLimit(result.bytes, kind);
+      if (url !== candidate.imageUrl) candidate.alt = "";
       candidate.imageUrl = url;
-      return await encodeUnderLimit(result.bytes, kind);
+      return encoded;
     } catch (error) {
       lastError = error;
     }
