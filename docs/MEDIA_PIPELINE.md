@@ -48,6 +48,8 @@ Stop at the first valid match:
 
 Fallback art may depict the confirmed subject rather than the exact event, but never a merely similar person/game, unrelated stock, fan art, watermarked composite, or search thumbnail.
 
+For an exact selected 4Gamer report, a missing, undersized, or unsuitable social image can fall back to at most three static full-size gallery images explicitly linked by the same article. The original social image remains first; these candidates must pass the normal image fetch, dimension, and encoding checks. This does not apply to covers, searched pages, other articles, or animated gallery images.
+
 ## Search-assisted discovery
 
 When configured, DeepSeek/web search is discovery only. It returns candidate **source pages**; repository code still opens each HTTPS page, confirms the story subject, extracts the page image, and applies normal response/type/size/dimension checks. Search output never becomes trusted media by itself.
